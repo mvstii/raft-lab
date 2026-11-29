@@ -1,0 +1,32 @@
+# Gizli Anahtarlar ve Çevre Değişkenleri (Asla Git'e yüklenmez)
+.env
+.env.*
+**/secrets*
+*.pem
+*.key
+
+# Claude Yerel ve Geçici Dosyaları
+.claude/settings.local.json
+.claude/logs/
+
+# Derleme ve Sistem Çıktıları
+bin/
+obj/
+node_modules/
+dist/
+.vs/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Aegis oturum devri (yerel)
+.aegis/
+
+# security-audit raporlari (yerel; gizli bilgi parcasi icerebilir)
+.guvenlik-denetimi/
+
+# Kurulum yedegi
+.claude/settings.json.bak
+
+# Kişisel veri/kayıtlar (plan Ek C)
+data/

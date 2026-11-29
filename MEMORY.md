@@ -1,0 +1,17 @@
+﻿# PROJE KALICI HAFIZASI (MEMORY CONSOLIDATION)
+Bu dosya oturumlar arasında öğrenilen mimari kararları, çözülen kritik bug'ları ve proje kurallarını tutar.
+
+## Mimari Kararlar
+- Proje Adı: `raft-lab` (aegis-hybrid-harness koşum takımı ile kuruldu: 2026-11-30)
+- Dil/framework: Go 1.27.4; bbolt v1.5.0, porcupine v1.3.1, (sonra) gRPC v1.85.0. Proje kararları `PROJE.md`'de.
+
+## Öğrenilen Dersler & Yasaklı Desenler
+- KURAL: Bash'te `ls a b` iki desenden biri eşleşmezse hata kodu döner; var olma testi için `find` veya `compgen -G` kullan.
+- KURAL: Windows'ta npm global araçlarını `.cmd` uzantısıyla çağır (`gemini.cmd`, `codex.cmd`); PowerShell'de `npm.cmd` kullan.
+- KURAL: Düzenlenen `.sh` dosyalarında CRLF kontrolü yap (`git ls-files --eol`); CRLF bash'i bozar.
+- KURAL: Alt ajan raporları doğrulanmadan uygulanmaz; iddiayı komutla kontrol et.
+- KURAL: Ajan tanımını değiştirdikten sonra yeni oturumda dene.
+- KURAL (guard): Bir kanca işlemi engellerse dur; hangi kuralın neyi engellediğini kullanıcıya bildir. Başka araçla veya yazımı değiştirerek aşma.
+
+## Aşama Durumu
+- Kurulum yapıldı. 2026-11-30: aktif iş = 1. hafta (`SPEC.md`); durum tablosu `PROJE.md`.

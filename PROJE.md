@@ -1,0 +1,51 @@
+# PROJE.md — Raft Laboratuvarı (kalıcı proje bağlamı)
+
+> Her oturumda `CLAUDE.md` üzerinden yüklenir. Kararlar, durum ve devir notu burada tutulur.
+> Aktif haftanın hedefleri: `SPEC.md`. Harness dersleri: `MEMORY.md`.
+
+## Özet
+Sıfırdan Raft (Go 1.27.4) + tohumlu hata simülatörü + JSONL iz + tek HTML iz görüntüleyici.
+Hedef iddia: **10.000 tohum, 0 invariant ihlali, porcupine "doğrusal"**. 8 hafta, ~10-12 saat/hafta.
+Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://claude.ai/artifact/LVFLjhwWGSrdBPZcy3V5ix
+
+## Değişmez tasarım kuralları
+- Çekirdek (`raft/`) I/O'suz: `time`, `net`, `os`, goroutine YASAK; zaman `Tick()`, mesaj `Step()` ile girer, her şey `Ready()` ile çıkar. Bir test import listesini denetler.
+- Ready sırası: HardState + Entries diske → sonra Messages gönder → Committed uygula → `Advance`.
+- Determinizm: aynı tohum = aynı iz hash'i. Map yerine sıralı dilim; hash farkı varsa önce o düzeltilir.
+- Bulunan her hatalı tohum `sim/regress_test.go`'ya eklenir, asla silinmez.
+- Commit öncesi `go test ./raft ./sim -seeds=200` yeşil. Commit mesajı: `tur: açıklama`.
+- Kapsam dışı: joint consensus, Bizans hataları, üretim depolama motoru, etcd/hashicorp kodu kopyalama.
+- MVP (6. hafta) bitmeden uzatma (ReadIndex, Pre-Vote, lease) yok.
+
+## Yol haritası ve durum
+| Adım | İçerik | Etiket | Durum |
+|---|---|---|---|
+| 0 | İlk 3 gün: okuma, repo, kurulum, kararlar | — | ⏳ sırada |
+| H1 | İskelet, Node arayüzü, simülatör, JSONL iz | — | ⏳ `SPEC.md` |
+| H2 | Lider seçimi (3A), hata menüsü | v0.1-secim | ☐ |
+| H3 | Log çoğaltma (3B), Şekil 8 testi | v0.2-kayit | ☐ |
+| H4 | Kalıcılık (3C, bbolt) + iz görüntüleyici | — | ☐ |
+| H5 | Snapshot (3D), 5 bug bayrağı, gecelik 10k | — | ☐ |
+| H6 | KV + porcupine (MVP sonu) | — | ☐ |
+| H7 | gRPC, synctest, WSL2 netem, ReadIndex | — | ☐ |
+| H8 | README, video, blog | v1.0 | ☐ |
+
+## Kararlar
+| Karar | Ne zaman | Öneri | Verilen karar |
+|---|---|---|---|
+| Repo yeri/görünürlük | 1. gün | GitHub açık | **GitHub açık** (2026-11-30) |
+| Kod lisansı | ilk açık commit | MIT | **MIT** (2026-11-30) |
+| İz formatı | 3. hf (1. hafta öner) | JSONL | — |
+| Proje adı | 4. hafta | raft-lab | — |
+| Ağ katmanı | 5. hafta | gRPC | — |
+| Uzatma sırası | 7. hafta | ReadIndex → Pre-Vote | — |
+| Efor modu (Aegis) | 2026-11-30 | — | `auto` |
+| Kodlama modeli | 2026-11-30 | — | Kod üretimi `@implementer-sonnet` ile; ana model planlar/denetler |
+
+## Plandaki tutarsızlıklar (bilinçli seçimler)
+- İz formatı kararı 3. haftada ama JSONL iz yazıcı 1. haftada → kararı 1. haftaya çektik.
+- gRPC haftası: teknik ek "6. hafta", yol haritası 7, kilometre taşı tablosu 8 → yol haritası (H6 iskelet, H7 transport) esas.
+- Repo `C:\dev\raft-lab` (OneDrive dışı, uygun). `-race` ve netem testleri WSL2 `~/src`'de.
+
+## Devir notu (her oturum sonunda güncelle)
+- 2026-11-30: Plan incelendi, adım sayfası yayımlandı, `SPEC.md` = 1. hafta hedefleri. Henüz Go kodu yok. Sıradaki: Adım 0 kararları + `go.mod`.

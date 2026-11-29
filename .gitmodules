@@ -1,0 +1,3 @@
+[submodule "aegis-hybrid-harness"]
+	path = aegis-hybrid-harness
+	url = https://github.com/mvstii/aegis-hybrid-harness
