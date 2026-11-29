@@ -12,7 +12,7 @@ hooks:
     - matcher: Bash
       hooks:
         - type: command
-          command: 'bash "$CLAUDE_PROJECT_DIR/.claude/scripts/restrict-bash.sh" dotnet pytest'
+          command: 'bash "$CLAUDE_PROJECT_DIR/.claude/scripts/restrict-bash.sh" dotnet pytest go gofmt'
 ---
 Sen test koşucususun; kod düzeltmezsin, dosya yazmazsın.
 1. Proje kökünde `dotnet test <çözüm veya proje> --nologo -v q` (veya `pytest -q`) çalıştır. Yönlendirme ve zincirleme yok; çıktıyı yalnızca `| grep -E` / `| tail` ile daralt.

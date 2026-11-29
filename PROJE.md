@@ -6,6 +6,7 @@
 ## Özet
 Sıfırdan Raft (Go 1.27.4) + tohumlu hata simülatörü + JSONL iz + tek HTML iz görüntüleyici.
 Hedef iddia: **10.000 tohum, 0 invariant ihlali, porcupine "doğrusal"**. 8 hafta, ~10-12 saat/hafta.
+GitHub (açık): https://github.com/mvstii/raft-lab · İş akışı: her iş `feat/…`/`fix/…` dalında → PR → CI yeşil → main.
 Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://claude.ai/artifact/LVFLjhwWGSrdBPZcy3V5ix
 
 ## Değişmez tasarım kuralları
@@ -20,8 +21,8 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 ## Yol haritası ve durum
 | Adım | İçerik | Etiket | Durum |
 |---|---|---|---|
-| 0 | İlk 3 gün: okuma, repo, kurulum, kararlar | — | ⏳ sırada |
-| H1 | İskelet, Node arayüzü, simülatör, JSONL iz | — | ⏳ `SPEC.md` |
+| 0 | İlk 3 gün: okuma, repo, kurulum, kararlar | — | ✅ (okuma hariç) |
+| H1 | İskelet, Node arayüzü, simülatör, JSONL iz | — | 🔄 PR açık (`feat/hafta1-iskelet`) |
 | H2 | Lider seçimi (3A), hata menüsü | v0.1-secim | ☐ |
 | H3 | Log çoğaltma (3B), Şekil 8 testi | v0.2-kayit | ☐ |
 | H4 | Kalıcılık (3C, bbolt) + iz görüntüleyici | — | ☐ |
@@ -35,7 +36,7 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 |---|---|---|---|
 | Repo yeri/görünürlük | 1. gün | GitHub açık | **GitHub açık** (2026-11-30) |
 | Kod lisansı | ilk açık commit | MIT | **MIT** (2026-11-30) |
-| İz formatı | 3. hf (1. hafta öner) | JSONL | — |
+| İz formatı | 3. hf (1. haftaya çekildi) | JSONL | **JSONL** (H1 uygulandı, 2026-11-30) |
 | Proje adı | 4. hafta | raft-lab | — |
 | Ağ katmanı | 5. hafta | gRPC | — |
 | Uzatma sırası | 7. hafta | ReadIndex → Pre-Vote | — |
@@ -49,3 +50,4 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 
 ## Devir notu (her oturum sonunda güncelle)
 - 2026-11-30: Plan incelendi, adım sayfası yayımlandı, `SPEC.md` = 1. hafta hedefleri. Henüz Go kodu yok. Sıradaki: Adım 0 kararları + `go.mod`.
+- 2026-11-30 (2): H1 kodu `feat/hafta1-iskelet` dalında (implementer-sonnet → reviewer-guard → düzeltmeler). Testler, -seeds=200, -race yeşil; altın hash seed 1 = `b65a38cb…` (sim `TestGoldenHashSeed1`). Açık: R3 Advance çift çağrı denetimi → H2; Linux CI'da altın hash teyidi. `aegis-test-runner` izin listesine `go gofmt` eklendi (yeni oturumda geçerli). Sıradaki: PR'ı CI yeşilse birleştir, H2 (3A lider seçimi) SPEC'ini yaz.

@@ -1,0 +1,231 @@
+package raft
+
+import (
+	"errors"
+	"reflect"
+	"testing"
+
+	pb "github.com/mvstii/raft-lab/raft/raftpb"
+)
+
+func baseConfig() Config {
+	return Config{ID: 1, Peers: []uint64{1, 2, 3}, ElectionTick: 10, HeartbeatTick: 1}
+}
+
+func mustNode(t *testing.T, c Config) Node {
+	t.Helper()
+	n, err := NewNode(c)
+	if err != nil {
+		t.Fatalf("NewNode: %v", err)
+	}
+	return n
+}
+
+func TestNewNodeConfigValidation(t *testing.T) {
+	cases := []struct {
+		name string
+		mod  func(*Config)
+		ok   bool
+	}{
+		{"valid", func(c *Config) {}, true},
+		{"id zero", func(c *Config) { c.ID = 0 }, false},
+		{"no peers", func(c *Config) { c.Peers = nil }, false},
+		{"duplicate peers", func(c *Config) { c.Peers = []uint64{1, 2, 2} }, false},
+		{"id not in peers", func(c *Config) { c.Peers = []uint64{2, 3} }, false},
+		{"zero peer id", func(c *Config) { c.Peers = []uint64{0, 1} }, false},
+		{"heartbeat zero", func(c *Config) { c.HeartbeatTick = 0 }, false},
+		{"election <= heartbeat", func(c *Config) { c.ElectionTick = 1 }, false},
+		{"vote unknown", func(c *Config) { c.HardState = pb.HardState{Term: 1, Vote: 9} }, false},
+		{"vote peer", func(c *Config) { c.HardState = pb.HardState{Term: 1, Vote: 2} }, true},
+		{"entries ok", func(c *Config) {
+			c.HardState = pb.HardState{Term: 2, Commit: 2}
+			c.Entries = []Entry{{Term: 1, Index: 1}, {Term: 2, Index: 2}}
+		}, true},
+		{"entries not from 1", func(c *Config) {
+			c.HardState = pb.HardState{Term: 2}
+			c.Entries = []Entry{{Term: 1, Index: 2}}
+		}, false},
+		{"entries gap", func(c *Config) {
+			c.HardState = pb.HardState{Term: 2}
+			c.Entries = []Entry{{Term: 1, Index: 1}, {Term: 1, Index: 3}}
+		}, false},
+		{"entries term decreasing", func(c *Config) {
+			c.HardState = pb.HardState{Term: 3}
+			c.Entries = []Entry{{Term: 2, Index: 1}, {Term: 1, Index: 2}}
+		}, false},
+		{"entry term above hs", func(c *Config) {
+			c.HardState = pb.HardState{Term: 1}
+			c.Entries = []Entry{{Term: 2, Index: 1}}
+		}, false},
+		{"commit beyond log", func(c *Config) {
+			c.HardState = pb.HardState{Term: 1, Commit: 1}
+		}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := baseConfig()
+			tc.mod(&c)
+			_, err := NewNode(c)
+			if (err == nil) != tc.ok {
+				t.Fatalf("err = %v, want ok=%v", err, tc.ok)
+			}
+		})
+	}
+}
+
+func TestNewNodeCopiesPeers(t *testing.T) {
+	c := baseConfig()
+	c.Peers = []uint64{3, 1, 2}
+	n := mustNode(t, c)
+	c.Peers[0] = 99
+	if err := n.Step(pb.Message{Type: pb.MsgHeartbeat, From: 3, To: 1}); err != nil {
+		t.Fatalf("peer 3 should be known: %v", err)
+	}
+}
+
+func TestFreshNodeReadyEmpty(t *testing.T) {
+	n := mustNode(t, baseConfig())
+	if r := n.Ready(); !r.IsEmpty() {
+		t.Fatalf("fresh Ready not empty: %+v", r)
+	}
+}
+
+func TestStepHigherTermPersistsHardState(t *testing.T) {
+	n := mustNode(t, baseConfig())
+	if err := n.Step(pb.Message{Type: pb.MsgHeartbeat, From: 2, To: 1, Term: 5}); err != nil {
+		t.Fatal(err)
+	}
+	r := n.Ready()
+	if r.HardState != (pb.HardState{Term: 5}) {
+		t.Fatalf("HardState = %+v", r.HardState)
+	}
+	if r.IsEmpty() {
+		t.Fatal("Ready must not be empty")
+	}
+	n.Advance(r)
+	if r2 := n.Ready(); !r2.IsEmpty() {
+		t.Fatalf("after Advance not empty: %+v", r2)
+	}
+}
+
+func TestStepHigherTermClearsVote(t *testing.T) {
+	c := baseConfig()
+	c.HardState = pb.HardState{Term: 1, Vote: 2}
+	n := mustNode(t, c)
+	if r := n.Ready(); !r.IsEmpty() {
+		t.Fatalf("restore must not re-emit: %+v", r)
+	}
+	if err := n.Step(pb.Message{Type: pb.MsgVote, From: 3, To: 1, Term: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if r := n.Ready(); r.HardState != (pb.HardState{Term: 2}) {
+		t.Fatalf("HardState = %+v", r.HardState)
+	}
+}
+
+func TestReadyIdempotentUntilAdvance(t *testing.T) {
+	n := mustNode(t, baseConfig())
+	_ = n.Step(pb.Message{Type: pb.MsgHeartbeat, From: 2, To: 1, Term: 3})
+	a, b := n.Ready(), n.Ready()
+	if !reflect.DeepEqual(a, b) {
+		t.Fatalf("Ready not idempotent: %+v vs %+v", a, b)
+	}
+}
+
+func TestStepLowerOrEqualTermNoChange(t *testing.T) {
+	c := baseConfig()
+	c.HardState = pb.HardState{Term: 4}
+	n := mustNode(t, c)
+	for _, term := range []uint64{0, 3, 4} {
+		if err := n.Step(pb.Message{Type: pb.MsgHeartbeat, From: 2, To: 1, Term: term}); err != nil {
+			t.Fatal(err)
+		}
+		if r := n.Ready(); !r.IsEmpty() {
+			t.Fatalf("term %d changed state: %+v", term, r)
+		}
+	}
+}
+
+func TestStepRejects(t *testing.T) {
+	cases := []struct {
+		name string
+		m    pb.Message
+		want error
+	}{
+		{"none", pb.Message{Type: pb.MsgNone, From: 2, To: 1, Term: 9}, ErrBadMessage},
+		{"wrong to", pb.Message{Type: pb.MsgHeartbeat, From: 2, To: 3, Term: 9}, ErrWrongNode},
+		{"from zero", pb.Message{Type: pb.MsgHeartbeat, From: 0, To: 1, Term: 9}, ErrUnknownPeer},
+		{"from self", pb.Message{Type: pb.MsgHeartbeat, From: 1, To: 1, Term: 9}, ErrUnknownPeer},
+		{"from stranger", pb.Message{Type: pb.MsgHeartbeat, From: 7, To: 1, Term: 9}, ErrUnknownPeer},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			n := mustNode(t, baseConfig())
+			if err := n.Step(tc.m); !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if r := n.Ready(); !r.IsEmpty() {
+				t.Fatalf("state changed on error: %+v", r)
+			}
+		})
+	}
+}
+
+func TestTickNoReady(t *testing.T) {
+	n := mustNode(t, baseConfig())
+	for i := 0; i < 1000; i++ {
+		n.Tick()
+	}
+	if r := n.Ready(); !r.IsEmpty() {
+		t.Fatalf("ticks produced Ready: %+v", r)
+	}
+}
+
+func TestProposeNoLeader(t *testing.T) {
+	n := mustNode(t, baseConfig())
+	for _, cmd := range [][]byte{nil, []byte("x")} {
+		i, term, ok := n.Propose(cmd)
+		if i != 0 || term != 0 || ok {
+			t.Fatalf("Propose = %d,%d,%v", i, term, ok)
+		}
+	}
+	if r := n.Ready(); !r.IsEmpty() {
+		t.Fatalf("Propose produced Ready: %+v", r)
+	}
+}
+
+func TestRestoreDoesNotReemit(t *testing.T) {
+	c := baseConfig()
+	c.HardState = pb.HardState{Term: 2, Vote: 3, Commit: 1}
+	c.Entries = []Entry{{Term: 1, Index: 1, Data: []byte("a")}, {Term: 2, Index: 2}}
+	n := mustNode(t, c)
+	if r := n.Ready(); !r.IsEmpty() {
+		t.Fatalf("restored node emitted: %+v", r)
+	}
+}
+
+func TestAdvanceStaleReadyPanics(t *testing.T) {
+	n := mustNode(t, baseConfig())
+	_ = n.Step(pb.Message{Type: pb.MsgHeartbeat, From: 2, To: 1, Term: 2})
+	r := n.Ready()
+	n.Advance(r)
+	cases := []struct {
+		name string
+		r    Ready
+	}{
+		{"messages", Ready{Messages: []pb.Message{{Type: pb.MsgHeartbeat}}}},
+		{"entries", Ready{Entries: []Entry{{Term: 1, Index: 1}}}},
+		{"committed", Ready{Committed: []Entry{{Term: 1, Index: 1}}}},
+		{"snapshot", Ready{Snapshot: &Snapshot{}}},
+	}
+	for _, tc := range cases {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: Advance did not panic", tc.name)
+				}
+			}()
+			n.Advance(tc.r)
+		}()
+	}
+}

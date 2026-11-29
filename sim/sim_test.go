@@ -1,0 +1,422 @@
+package sim
+
+import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"strings"
+	"testing"
+
+	"github.com/mvstii/raft-lab/raft"
+	pb "github.com/mvstii/raft-lab/raft/raftpb"
+)
+
+var seeds = flag.Int("seeds", 20, "kaç tohum denenecek (1..seeds)")
+
+func parseTrace(t *testing.T, b []byte) []Event {
+	t.Helper()
+	var evs []Event
+	for _, line := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
+		var e Event
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatalf("bad trace line %q: %v", line, err)
+		}
+		evs = append(evs, e)
+	}
+	return evs
+}
+
+func count(evs []Event, kind string) int {
+	n := 0
+	for _, e := range evs {
+		if e.Kind == kind {
+			n++
+		}
+	}
+	return n
+}
+
+func TestDeterminismSeeds(t *testing.T) {
+	for seed := uint64(1); seed <= uint64(*seeds); seed++ {
+		a, err := Run(DefaultConfig(seed), nil)
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		b, err := Run(DefaultConfig(seed), nil)
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		if a != b {
+			t.Fatalf("seed %d not deterministic: %+v vs %+v", seed, a, b)
+		}
+	}
+}
+
+func TestDifferentSeedsDiffer(t *testing.T) {
+	n := *seeds
+	distinct := map[[32]byte]bool{}
+	for seed := uint64(1); seed <= uint64(n); seed++ {
+		r, err := Run(DefaultConfig(seed), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		distinct[r.Hash] = true
+	}
+	if len(distinct)*100 < n*95 {
+		t.Fatalf("only %d distinct hashes out of %d seeds", len(distinct), n)
+	}
+}
+
+func TestResultShort(t *testing.T) {
+	r := Result{Hash: [32]byte{0xab, 0xcd, 0xef, 0x01}}
+	if got := r.Short(); got != "abcdef" {
+		t.Fatalf("Short = %q", got)
+	}
+}
+
+func newTestSim(t *testing.T, cfg Config) (*Sim, *bytes.Buffer) {
+	t.Helper()
+	var buf bytes.Buffer
+	s, err := New(cfg, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, &buf
+}
+
+func noCrash(seed uint64) Config {
+	c := DefaultConfig(seed)
+	c.Faults.CrashMeanMs = 0
+	return c
+}
+
+func hb(from, to, term uint64) pb.Message {
+	return pb.Message{Type: pb.MsgHeartbeat, From: from, To: to, Term: term}
+}
+
+func TestKilledNodeGetsNoMessage(t *testing.T) {
+	s, buf := newTestSim(t, noCrash(1))
+	s.push(event{at: 1, kind: evDeliver, node: 2, msg: hb(1, 2, 1)})
+	if err := s.Kill(2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RunUntil(100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	evs := parseTrace(t, buf.Bytes())
+	dropped := false
+	for _, e := range evs {
+		if e.Kind == KindDrop && e.Note == "dead" {
+			dropped = true
+		}
+	}
+	if !dropped {
+		t.Fatal("expected drop note=dead")
+	}
+	if count(evs, KindDeliver) != 0 {
+		t.Fatal("dead node got a delivery")
+	}
+	if s.disks[1].hs.Term != 0 {
+		t.Fatalf("dead node disk changed: %+v", s.disks[1].hs)
+	}
+}
+
+func TestLiveNodeGetsMessage(t *testing.T) {
+	s, buf := newTestSim(t, noCrash(1))
+	s.push(event{at: 1, kind: evDeliver, node: 2, msg: hb(1, 2, 1)})
+	if err := s.RunUntil(100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if count(parseTrace(t, buf.Bytes()), KindDeliver) != 1 {
+		t.Fatal("expected one deliver")
+	}
+	if s.disks[1].hs.Term != 1 {
+		t.Fatalf("disk term = %d, want 1", s.disks[1].hs.Term)
+	}
+}
+
+func TestDropBadToAndStepErr(t *testing.T) {
+	s, buf := newTestSim(t, noCrash(1))
+	s.push(event{at: 1, kind: evDeliver, node: 2, msg: hb(2, 2, 1)}) // To==From
+	s.push(event{at: 2, kind: evDeliver, node: 7, msg: hb(1, 7, 1)}) // küme dışı
+	s.push(event{at: 3, kind: evDeliver, node: 2, msg: hb(9, 2, 1)}) // yabancı gönderen
+	if err := s.RunUntil(100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	evs := parseTrace(t, buf.Bytes())
+	bad := 0
+	for _, e := range evs {
+		if e.Kind == KindDrop && e.Note == "bad_to" {
+			bad++
+		}
+	}
+	if bad != 2 {
+		t.Fatalf("bad_to drops = %d, want 2", bad)
+	}
+	if count(evs, KindStepErr) != 1 {
+		t.Fatalf("step_err = %d, want 1", count(evs, KindStepErr))
+	}
+	if s.disks[1].hs.Term != 0 {
+		t.Fatal("step error changed state")
+	}
+}
+
+func TestMaxDownRespected(t *testing.T) {
+	for _, nodes := range []int{3, 5} {
+		for seed := uint64(1); seed <= uint64(*seeds); seed++ {
+			cfg := DefaultConfig(seed)
+			cfg.Nodes = nodes
+			cfg.Faults.MaxDown = (nodes - 1) / 2
+			var buf bytes.Buffer
+			if _, err := Run(cfg, &buf); err != nil {
+				t.Fatal(err)
+			}
+			evs := parseTrace(t, buf.Bytes())
+			down, kills := 0, 0
+			for _, e := range evs {
+				switch e.Kind {
+				case KindKill:
+					down++
+					kills++
+				case KindRevive:
+					down--
+				}
+				if down > cfg.Faults.MaxDown {
+					t.Fatalf("nodes=%d seed=%d: %d down > MaxDown %d", nodes, seed, down, cfg.Faults.MaxDown)
+				}
+			}
+			if kills == 0 {
+				t.Fatalf("nodes=%d seed=%d: no kill happened", nodes, seed)
+			}
+		}
+	}
+}
+
+func TestSmallClustersNoKills(t *testing.T) {
+	for _, nodes := range []int{1, 2} {
+		cfg := DefaultConfig(1)
+		cfg.Nodes = nodes
+		cfg.Faults.MaxDown = 0
+		var buf bytes.Buffer
+		if _, err := Run(cfg, &buf); err != nil {
+			t.Fatal(err)
+		}
+		evs := parseTrace(t, buf.Bytes())
+		if count(evs, KindKill) != 0 {
+			t.Fatalf("nodes=%d: unexpected kill", nodes)
+		}
+		if count(evs, KindStart) != 1 || count(evs, KindEnd) != nodes {
+			t.Fatalf("nodes=%d: start/end events wrong", nodes)
+		}
+	}
+}
+
+func TestReviveKeepsDiskDropsMemory(t *testing.T) {
+	s, buf := newTestSim(t, noCrash(1))
+	s.push(event{at: 1, kind: evDeliver, node: 2, msg: hb(1, 2, 5)})
+	if err := s.RunUntil(100); err != nil {
+		t.Fatal(err)
+	}
+	old := s.nodes[1]
+	if err := s.Kill(2); err != nil {
+		t.Fatal(err)
+	}
+	if s.nodes[1] != nil {
+		t.Fatal("killed node object must be dropped")
+	}
+	if s.disks[1].hs.Term != 5 {
+		t.Fatalf("disk lost on kill: %+v", s.disks[1].hs)
+	}
+	if err := s.Revive(2); err != nil {
+		t.Fatal(err)
+	}
+	if s.nodes[1] == nil || s.nodes[1] == old {
+		t.Fatal("revive must create a new incarnation")
+	}
+	// Aynı terim: yeniden kalıcılaştırma olmamalı (HardState diskten geldi). Term 6: olmalı.
+	s.push(event{at: 110, kind: evDeliver, node: 2, msg: hb(1, 2, 5)})
+	s.push(event{at: 120, kind: evDeliver, node: 2, msg: hb(1, 2, 6)})
+	if err := s.RunUntil(200); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	persists := 0
+	for _, e := range parseTrace(t, buf.Bytes()) {
+		if e.Kind == KindPersist && e.Node == 2 && e.TMs > 100 {
+			persists++
+			if e.Term != 6 {
+				t.Fatalf("persist after revive term = %d, want 6", e.Term)
+			}
+		}
+	}
+	if persists != 1 {
+		t.Fatalf("persists after revive = %d, want 1", persists)
+	}
+}
+
+func TestKillReviveAPIErrors(t *testing.T) {
+	s, _ := newTestSim(t, noCrash(1))
+	if s.Kill(0) == nil || s.Kill(4) == nil || s.Revive(0) == nil || s.Revive(4) == nil {
+		t.Fatal("unknown id must error")
+	}
+	if s.Revive(1) == nil {
+		t.Fatal("reviving a live node must error")
+	}
+	if err := s.Kill(1); err != nil {
+		t.Fatal(err)
+	}
+	if s.Kill(1) == nil {
+		t.Fatal("killing a dead node must error")
+	}
+	if _, err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if s.Kill(2) == nil || s.Revive(1) == nil || s.RunUntil(10) == nil {
+		t.Fatal("calls after Close must error")
+	}
+	if _, err := s.Close(); err == nil {
+		t.Fatal("second Close must error")
+	}
+}
+
+// fakeNode Step'te HardState + yanıt mesajı üretir (Ready sırası testi için).
+type fakeNode struct {
+	id   uint64
+	hs   pb.HardState
+	prev pb.HardState
+	msgs []pb.Message
+}
+
+func (f *fakeNode) Step(m pb.Message) error {
+	if m.Term > f.hs.Term {
+		f.hs.Term = m.Term
+		f.msgs = append(f.msgs, pb.Message{Type: pb.MsgHeartbeatResp, From: f.id, To: m.From, Term: m.Term})
+	}
+	return nil
+}
+func (f *fakeNode) Tick()                                        {}
+func (f *fakeNode) Propose([]byte) (index, term uint64, ok bool) { return 0, 0, false }
+func (f *fakeNode) Advance(r raft.Ready) {
+	if !pb.IsEmptyHardState(r.HardState) {
+		f.prev = r.HardState
+	}
+	f.msgs = f.msgs[len(r.Messages):]
+}
+func (f *fakeNode) Ready() raft.Ready {
+	var r raft.Ready
+	if f.hs != f.prev {
+		r.HardState = f.hs
+	}
+	if len(f.msgs) > 0 {
+		r.Messages = append([]pb.Message(nil), f.msgs...)
+	}
+	return r
+}
+
+func TestReadyOrderPersistBeforeSend(t *testing.T) {
+	cfg := noCrash(1)
+	cfg.NewNode = func(c raft.Config) (raft.Node, error) {
+		return &fakeNode{id: c.ID, hs: c.HardState, prev: c.HardState}, nil
+	}
+	s, buf := newTestSim(t, cfg)
+	s.push(event{at: 1, kind: evDeliver, node: 2, msg: hb(1, 2, 3)})
+	if err := s.RunUntil(100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	idx := func(kind string, node uint64) int {
+		for i, e := range parseTrace(t, buf.Bytes()) {
+			if e.Kind == kind && e.Node == node {
+				return i
+			}
+		}
+		return -1
+	}
+	d2, p2, s2, d1 := idx(KindDeliver, 2), idx(KindPersist, 2), idx(KindSend, 2), idx(KindDeliver, 1)
+	if d2 < 0 || p2 < 0 || s2 < 0 || d1 < 0 {
+		t.Fatalf("missing events: deliver2=%d persist2=%d send2=%d deliver1=%d", d2, p2, s2, d1)
+	}
+	if !(d2 < p2 && p2 < s2 && s2 < d1) {
+		t.Fatalf("bad order: deliver2=%d persist2=%d send2=%d deliver1=%d", d2, p2, s2, d1)
+	}
+}
+
+func TestConfigValidate(t *testing.T) {
+	cases := []struct {
+		name string
+		mod  func(*Config)
+		ok   bool
+	}{
+		{"default", func(c *Config) {}, true},
+		{"nodes 0", func(c *Config) { c.Nodes = 0 }, false},
+		{"nodes 16", func(c *Config) { c.Nodes = 16 }, false},
+		{"nodes 15", func(c *Config) { c.Nodes = 15; c.Faults.MaxDown = 7 }, true},
+		{"duration 0", func(c *Config) { c.DurationMs = 0 }, false},
+		{"duration too big", func(c *Config) { c.DurationMs = 86_400_001 }, false},
+		{"min delay 0", func(c *Config) { c.Net.MinDelayMs = 0 }, false},
+		{"min > max", func(c *Config) { c.Net.MinDelayMs = 20 }, false},
+		{"max delay too big", func(c *Config) { c.Net.MaxDelayMs = 60_001 }, false},
+		{"down min > max", func(c *Config) { c.Faults.DownMinMs = 2000 }, false},
+		{"down min negative", func(c *Config) { c.Faults.DownMinMs = -1 }, false},
+		{"crash mean negative", func(c *Config) { c.Faults.CrashMeanMs = -1 }, false},
+		{"maxdown negative", func(c *Config) { c.Faults.MaxDown = -1 }, false},
+		{"maxdown == nodes", func(c *Config) { c.Faults.MaxDown = 3 }, false},
+		{"single node", func(c *Config) { c.Nodes = 1; c.Faults.MaxDown = 0 }, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := DefaultConfig(1)
+			tc.mod(&c)
+			if err := c.Validate(); (err == nil) != tc.ok {
+				t.Fatalf("Validate = %v, want ok=%v", err, tc.ok)
+			}
+		})
+	}
+}
+
+func TestStaleReviveIgnoredAfterManualKillCycle(t *testing.T) {
+	s, _ := newTestSim(t, noCrash(1))
+	if err := s.Kill(2); err != nil {
+		t.Fatal(err)
+	}
+	s.push(event{at: 100, kind: evRevive, node: 2, gen: s.gen[1]}) // planlı revive (1. ölüm)
+	if err := s.Revive(2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Kill(2); err != nil { // 2. ölüm: eski olay geçersiz
+		t.Fatal(err)
+	}
+	if err := s.RunUntil(150); err != nil {
+		t.Fatal(err)
+	}
+	if s.nodes[1] != nil {
+		t.Fatal("stale planned revive resurrected a node killed later")
+	}
+}
+
+func TestGoldenHashSeed1(t *testing.T) {
+	// toolchain/platform kayması veya bilinçli iz formatı değişikliğinde güncellenir;
+	// güncelleme PR'da gerekçelendirilir. Linux CI'da geçmesi Windows ile eşitliği dolaylı kanıtlar.
+	const want = "b65a38cb98940a7b8e2a2936ba07160ca89ddf3c1327e7c81698e5867cf99082"
+	r, err := Run(DefaultConfig(1), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hex.EncodeToString(r.Hash[:]); got != want {
+		t.Fatalf("seed 1 hash = %s, want %s", got, want)
+	}
+}

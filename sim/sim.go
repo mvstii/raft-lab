@@ -1,0 +1,331 @@
+// Package sim: tek iş parçacıklı, tohumlu, deterministik simülatör.
+// Sahte saat (1 tık = 10 ms), mesaj kuyruğu, düğüm öldür/dirilt, JSONL iz.
+package sim
+
+import (
+	"container/heap"
+	"errors"
+	"io"
+	"math/rand/v2"
+	"strconv"
+
+	"github.com/mvstii/raft-lab/raft"
+	pb "github.com/mvstii/raft-lab/raft/raftpb"
+)
+
+const (
+	tickMs        = 10
+	electionTick  = 10
+	heartbeatTick = 1
+	maxDrainLoops = 64
+	faultStream   = 0x6661756c74 // "fault"
+	netStream     = 0x6e6574     // "net"
+)
+
+// Result bir koşunun özeti. Events iz satırı sayısıdır.
+type Result struct {
+	Events uint64
+	Hash   [32]byte
+}
+
+// Short hash'in ilk 6 hex hanesi.
+func (r Result) Short() string {
+	const hexd = "0123456789abcdef"
+	var b [6]byte
+	for i := range b {
+		v := r.Hash[i/2]
+		if i%2 == 0 {
+			v >>= 4
+		}
+		b[i] = hexd[v&0xf]
+	}
+	return string(b[:])
+}
+
+// Sim simülatör durumudur. Düğümler dilimde tutulur (indeks id-1); map yok.
+type Sim struct {
+	cfg      Config
+	tw       *TraceWriter
+	now      int64
+	seq      uint64
+	q        eventQueue
+	faultRng *rand.Rand
+	netRng   *rand.Rand
+	peers    []uint64
+	nodes    []raft.Node // ölü düğüm nil
+	disks    []memDisk
+	gen      []uint64 // düğüm başına ölüm nesli (her kill artırır)
+	ticks    []uint64 // tüm enkarnasyonlar toplamı
+	closed   bool
+	err      error // ilk iz yazım hatası
+}
+
+// New simülatörü kurur ve start olayını yazar. trace nil olabilir (yalnız hash).
+func New(cfg Config, trace io.Writer) (*Sim, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	if cfg.NewNode == nil {
+		cfg.NewNode = raft.NewNode
+	}
+	s := &Sim{
+		cfg:      cfg,
+		tw:       NewTraceWriter(trace),
+		faultRng: rand.New(rand.NewPCG(cfg.Seed, faultStream)),
+		netRng:   rand.New(rand.NewPCG(cfg.Seed, netStream)),
+		nodes:    make([]raft.Node, cfg.Nodes),
+		disks:    make([]memDisk, cfg.Nodes),
+		ticks:    make([]uint64, cfg.Nodes),
+		gen:      make([]uint64, cfg.Nodes),
+	}
+	for id := uint64(1); id <= uint64(cfg.Nodes); id++ {
+		s.peers = append(s.peers, id)
+	}
+	s.emit(Event{Kind: KindStart, Note: "v=1 nodes=" + strconv.Itoa(cfg.Nodes) +
+		" duration_ms=" + strconv.FormatInt(cfg.DurationMs, 10)})
+	for _, id := range s.peers {
+		n, err := s.newIncarnation(id)
+		if err != nil {
+			_, _, _ = s.tw.Close() // iz yazıcıyı kapat
+			return nil, err
+		}
+		s.nodes[id-1] = n
+	}
+	s.push(event{at: tickMs, kind: evTick})
+	if cfg.Faults.CrashMeanMs > 0 && cfg.Faults.MaxDown > 0 {
+		s.push(event{at: s.nextCrashDelay(), kind: evCrash})
+	}
+	return s, s.err
+}
+
+// Run New + RunUntil(DurationMs) + Close.
+func Run(cfg Config, trace io.Writer) (Result, error) {
+	s, err := New(cfg, trace)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := s.RunUntil(cfg.DurationMs); err != nil {
+		return Result{}, err
+	}
+	return s.Close()
+}
+
+// Now sahte saati (ms) döner.
+func (s *Sim) Now() int64 { return s.now }
+
+func (s *Sim) emit(e Event) {
+	e.TMs = s.now
+	if s.err == nil {
+		s.err = s.tw.Emit(e)
+	}
+}
+
+func (s *Sim) push(e event) {
+	e.seq = s.seq
+	s.seq++
+	heap.Push(&s.q, e)
+}
+
+func (s *Sim) newIncarnation(id uint64) (raft.Node, error) {
+	d := &s.disks[id-1]
+	return s.cfg.NewNode(raft.Config{
+		ID:            id,
+		Peers:         s.peers,
+		ElectionTick:  electionTick,
+		HeartbeatTick: heartbeatTick,
+		HardState:     d.hs,
+		Entries:       d.entries,
+	})
+}
+
+func (s *Sim) checkID(id uint64) error {
+	if s.closed {
+		return errors.New("sim: closed")
+	}
+	if id == 0 || id > uint64(s.cfg.Nodes) {
+		return errors.New("sim: unknown node " + strconv.FormatUint(id, 10))
+	}
+	return nil
+}
+
+// Kill düğümü öldürür: bellek (düğüm nesnesi) gider, disk kalır.
+func (s *Sim) Kill(id uint64) error {
+	if err := s.checkID(id); err != nil {
+		return err
+	}
+	if s.nodes[id-1] == nil {
+		return errors.New("sim: node already dead")
+	}
+	s.kill(id)
+	return s.err
+}
+
+func (s *Sim) kill(id uint64) {
+	s.nodes[id-1] = nil
+	s.gen[id-1]++
+	s.emit(Event{Node: id, Kind: KindKill})
+}
+
+// Revive düğümü diskteki durumdan yeni bir enkarnasyon olarak diriltir.
+func (s *Sim) Revive(id uint64) error {
+	if err := s.checkID(id); err != nil {
+		return err
+	}
+	if s.nodes[id-1] != nil {
+		return errors.New("sim: node already alive")
+	}
+	n, err := s.newIncarnation(id)
+	if err != nil {
+		return err
+	}
+	s.nodes[id-1] = n
+	s.emit(Event{Node: id, Kind: KindRevive})
+	if err := s.drain(id); err != nil {
+		return err
+	}
+	return s.err
+}
+
+// RunUntil olayları tMs'ye (dahil) dek işler; sonunda now = tMs.
+func (s *Sim) RunUntil(tMs int64) error {
+	if s.closed {
+		return errors.New("sim: closed")
+	}
+	if tMs < s.now {
+		return errors.New("sim: RunUntil in the past")
+	}
+	for len(s.q) > 0 && s.q[0].at <= tMs {
+		e := heap.Pop(&s.q).(event)
+		s.now = e.at
+		if err := s.handle(e); err != nil {
+			return err
+		}
+		if s.err != nil {
+			return s.err
+		}
+	}
+	s.now = tMs
+	return nil
+}
+
+// Close her düğüm için end olayını (artan id) yazar ve izi kapatır.
+func (s *Sim) Close() (Result, error) {
+	if s.closed {
+		return Result{}, errors.New("sim: already closed")
+	}
+	for _, id := range s.peers {
+		s.emit(Event{Node: id, Kind: KindEnd, Note: "ticks=" + strconv.FormatUint(s.ticks[id-1], 10) +
+			" alive=" + strconv.FormatBool(s.nodes[id-1] != nil)})
+	}
+	s.closed = true
+	n, sum, err := s.tw.Close()
+	if s.err != nil {
+		err = s.err
+	}
+	return Result{Events: n, Hash: sum}, err
+}
+
+func (s *Sim) handle(e event) error {
+	switch e.kind {
+	case evTick:
+		for _, id := range s.peers {
+			n := s.nodes[id-1]
+			if n == nil {
+				continue
+			}
+			s.ticks[id-1]++
+			n.Tick()
+			if err := s.drain(id); err != nil {
+				return err
+			}
+		}
+		s.push(event{at: s.now + tickMs, kind: evTick})
+	case evDeliver:
+		return s.deliver(e.msg)
+	case evCrash:
+		return s.crash()
+	case evRevive:
+		if s.nodes[e.node-1] != nil || s.gen[e.node-1] != e.gen {
+			return nil // elle diriltildi ya da arada yeniden öldürüldü (başka ölümün olayı)
+		}
+		return s.Revive(e.node)
+	}
+	return nil
+}
+
+func (s *Sim) deliver(m pb.Message) error {
+	if m.To == 0 || m.To > uint64(s.cfg.Nodes) || m.To == m.From {
+		s.emit(Event{Node: m.To, Kind: KindDrop, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "bad_to"})
+		return nil
+	}
+	n := s.nodes[m.To-1]
+	if n == nil {
+		s.emit(Event{Node: m.To, Kind: KindDrop, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "dead"})
+		return nil
+	}
+	s.emit(Event{Node: m.To, Kind: KindDeliver, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: m.Index, Commit: m.Commit})
+	if err := n.Step(m); err != nil {
+		s.emit(Event{Node: m.To, Kind: KindStepErr, From: m.From, To: m.To, Msg: m.Type.String(), Note: err.Error()})
+	}
+	return s.drain(m.To)
+}
+
+// drain düğümün Ready'sini boşaltır: önce diske, sonra mesajlar, sonra uygula, Advance.
+func (s *Sim) drain(id uint64) error {
+	n := s.nodes[id-1]
+	for i := 0; ; i++ {
+		r := n.Ready()
+		if r.IsEmpty() {
+			return nil
+		}
+		if i > maxDrainLoops {
+			return errors.New("sim: ready did not converge")
+		}
+		if err := s.disks[id-1].Save(r); err != nil {
+			return err
+		}
+		if !pb.IsEmptyHardState(r.HardState) || len(r.Entries) > 0 {
+			ev := Event{Node: id, Kind: KindPersist, Term: r.HardState.Term, Vote: r.HardState.Vote, Commit: r.HardState.Commit}
+			if len(r.Entries) > 0 {
+				ev.Index = r.Entries[len(r.Entries)-1].Index
+				ev.Note = "entries=" + strconv.Itoa(len(r.Entries))
+			}
+			s.emit(ev)
+		}
+		for _, m := range r.Messages {
+			s.emit(Event{Node: id, Kind: KindSend, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: m.Index, Commit: m.Commit})
+			s.push(event{at: s.now + s.randRange(s.netRng, s.cfg.Net.MinDelayMs, s.cfg.Net.MaxDelayMs), kind: evDeliver, node: m.To, msg: m})
+		}
+		for _, e := range r.Committed {
+			s.emit(Event{Node: id, Kind: KindApply, Term: e.Term, Index: e.Index})
+		}
+		n.Advance(r)
+	}
+}
+
+func (s *Sim) crash() error {
+	var live []uint64
+	for _, id := range s.peers {
+		if s.nodes[id-1] != nil {
+			live = append(live, id)
+		}
+	}
+	if s.cfg.Nodes-len(live) < s.cfg.Faults.MaxDown {
+		victim := live[s.faultRng.IntN(len(live))]
+		s.kill(victim)
+		f := s.cfg.Faults
+		s.push(event{at: s.now + s.randRange(s.faultRng, f.DownMinMs, f.DownMaxMs), kind: evRevive, node: victim, gen: s.gen[victim-1]})
+	}
+	s.push(event{at: s.nextCrashDelay(), kind: evCrash})
+	return nil
+}
+
+// nextCrashDelay mutlak zamanı döner: now + [1, 2*CrashMeanMs].
+func (s *Sim) nextCrashDelay() int64 {
+	return s.now + s.randRange(s.faultRng, 1, 2*s.cfg.Faults.CrashMeanMs)
+}
+
+// randRange [lo, hi] aralığından çeker (Validate lo<=hi sağlar).
+func (s *Sim) randRange(r *rand.Rand, lo, hi int64) int64 {
+	return lo + r.Int64N(hi-lo+1)
+}

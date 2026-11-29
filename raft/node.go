@@ -1,0 +1,117 @@
+package raft
+
+import (
+	"errors"
+	"sort"
+
+	pb "github.com/mvstii/raft-lab/raft/raftpb"
+)
+
+// Entry, HardState ve Snapshot raftpb tiplerinin takma adlarıdır.
+type (
+	Entry     = pb.Entry
+	HardState = pb.HardState
+	Snapshot  = pb.Snapshot
+)
+
+// Hata değişkenleri.
+var (
+	ErrBadMessage  = errors.New("raft: bad message")
+	ErrWrongNode   = errors.New("raft: message addressed to another node")
+	ErrUnknownPeer = errors.New("raft: unknown peer")
+)
+
+// Node çekirdeğin tek kapısıdır (I/O yok). Çağıran seri çağırır.
+type Node interface {
+	Step(m pb.Message) error                          // dışarıdan gelen her mesaj
+	Tick()                                            // sahte saatten bir tık (ör. 10 ms)
+	Propose(cmd []byte) (index, term uint64, ok bool) // lider değilse ok=false
+	Ready() Ready                                     // dışarı çıkacak her şey
+	Advance(Ready)                                    // "bunları işledim" onayı
+}
+
+// Ready dışarı çıkacak işleri taşır. Sürücü sırası: HardState+Entries diske,
+// SONRA Messages gönder, Committed uygula, Advance.
+type Ready struct {
+	HardState HardState    // term, vote, commit -> önce diske
+	Entries   []Entry      // diske yazılacak yeni girdiler
+	Messages  []pb.Message // diskten SONRA gönderilecekler
+	Committed []Entry      // KV'ye uygulanacaklar
+	Snapshot  *Snapshot
+}
+
+// IsEmpty r'de işlenecek hiçbir şey yoksa true döner.
+func (r Ready) IsEmpty() bool {
+	return pb.IsEmptyHardState(r.HardState) && len(r.Entries) == 0 &&
+		len(r.Messages) == 0 && len(r.Committed) == 0 && r.Snapshot == nil
+}
+
+// Config düğümü kurar. HardState ve Entries diskten geri yüklenen durumdur
+// (zaten kalıcıdır, yeniden yayılmaz).
+type Config struct {
+	ID                          uint64
+	Peers                       []uint64 // kendisi dahil, tekrarsız
+	ElectionTick, HeartbeatTick int
+	HardState                   HardState
+	Entries                     []Entry
+}
+
+// NewNode yapılandırmayı doğrular ve düğümü kurar. Peers kopyalanıp sıralanır.
+func NewNode(c Config) (Node, error) {
+	if c.ID == 0 {
+		return nil, errors.New("raft: config: ID must be non-zero")
+	}
+	if len(c.Peers) == 0 {
+		return nil, errors.New("raft: config: Peers must not be empty")
+	}
+	peers := append([]uint64(nil), c.Peers...)
+	sort.Slice(peers, func(i, j int) bool { return peers[i] < peers[j] })
+	self := false
+	for i, p := range peers {
+		if p == 0 {
+			return nil, errors.New("raft: config: peer ID must be non-zero")
+		}
+		if i > 0 && peers[i-1] == p {
+			return nil, errors.New("raft: config: duplicate peer")
+		}
+		if p == c.ID {
+			self = true
+		}
+	}
+	if !self {
+		return nil, errors.New("raft: config: ID must be in Peers")
+	}
+	if c.HeartbeatTick <= 0 || c.ElectionTick <= c.HeartbeatTick {
+		return nil, errors.New("raft: config: need HeartbeatTick > 0 and ElectionTick > HeartbeatTick")
+	}
+	if c.HardState.Vote != 0 && !hasPeer(peers, c.HardState.Vote) {
+		return nil, errors.New("raft: config: Vote is not a peer")
+	}
+	var prevTerm uint64
+	for i, e := range c.Entries {
+		if e.Index != uint64(i)+1 {
+			return nil, errors.New("raft: config: entries must be consecutive from index 1")
+		}
+		if e.Term < prevTerm {
+			return nil, errors.New("raft: config: entry terms must not decrease")
+		}
+		if e.Term > c.HardState.Term {
+			return nil, errors.New("raft: config: entry term exceeds HardState.Term")
+		}
+		prevTerm = e.Term
+	}
+	if c.HardState.Commit > uint64(len(c.Entries)) {
+		return nil, errors.New("raft: config: Commit beyond last entry")
+	}
+	return &node{
+		id:     c.ID,
+		peers:  peers,
+		hs:     c.HardState,
+		prevHS: c.HardState,
+	}, nil
+}
+
+func hasPeer(sorted []uint64, id uint64) bool {
+	i := sort.Search(len(sorted), func(i int) bool { return sorted[i] >= id })
+	return i < len(sorted) && sorted[i] == id
+}

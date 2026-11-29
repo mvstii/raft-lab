@@ -30,3 +30,7 @@ Thumbs.db
 
 # Kişisel veri/kayıtlar (plan Ek C)
 data/
+
+# Üretilen iz dosyaları (fikstürler testdata altında kalır)
+*.jsonl
+!**/testdata/**/*.jsonl

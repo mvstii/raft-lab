@@ -1,15 +1,38 @@
 #!/usr/bin/env bash
-# Commit öncesi sızıntı taraması: yalnızca staged değişiklikleri gitleaks ile tarar.
-# gitleaks yoksa uyarır ve geçer (kurulum.ps1 -Extra kurar); bulgu varsa commit'i durdurur.
+# Commit öncesi denetimler: (1) gitleaks sızıntı taraması, (2) gofmt, go vet, kısa simülasyon testi.
+# gitleaks yoksa uyarır ve o adımı atlar (kurulum.ps1 -Extra kurar); bulgu varsa commit'i durdurur.
 # Bulgular --redact ile maskelenir; değerler terminale yazılmaz.
 
 if ! command -v gitleaks > /dev/null 2>&1; then
   echo "⚠️ [PRE-COMMIT]: gitleaks bulunamadı, sızıntı taraması ATLANDI. 'kurulum.ps1 -Extra' ile kurun." >&2
+elif ! gitleaks git --pre-commit --staged --redact --no-banner --exit-code 1; then
+  echo "🚫 [PRE-COMMIT]: Olası gizli bilgi bulundu, commit durduruldu. Bulguyu kaldırın; yanlış alarmsa .gitleaksignore kullanın." >&2
+  exit 1
+fi
+
+if ! command -v go > /dev/null 2>&1; then
+  echo "⚠️ [PRE-COMMIT]: go bulunamadı, gofmt/vet/test ATLANDI." >&2
   exit 0
 fi
 
-if ! gitleaks git --pre-commit --staged --redact --no-banner --exit-code 1; then
-  echo "🚫 [PRE-COMMIT]: Olası gizli bilgi bulundu, commit durduruldu. Bulguyu kaldırın; yanlış alarmsa .gitleaksignore kullanın." >&2
+# Yalnız staged .go dosyaları (gofmt çalışma ağacını denetler; kısmi stage farkı kabul).
+mapfile -d '' -t GOFILES < <(git diff --cached --name-only -z --diff-filter=ACMR -- '*.go')
+if [ "${#GOFILES[@]}" -gt 0 ]; then
+  UNFORMATTED="$(gofmt -l "${GOFILES[@]}")"
+  if [ -n "$UNFORMATTED" ]; then
+    echo "🚫 [PRE-COMMIT]: gofmt gerekli (gofmt -w):" >&2
+    echo "$UNFORMATTED" >&2
+    exit 1
+  fi
+fi
+
+if ! go vet ./...; then
+  echo "🚫 [PRE-COMMIT]: go vet başarısız." >&2
+  exit 1
+fi
+
+if ! go test ./raft ./sim -seeds=200; then
+  echo "🚫 [PRE-COMMIT]: go test ./raft ./sim -seeds=200 başarısız." >&2
   exit 1
 fi
 exit 0
