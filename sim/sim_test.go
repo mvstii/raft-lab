@@ -463,3 +463,49 @@ func TestStateEventsEmitted(t *testing.T) {
 		t.Fatal("no state event with role=leader")
 	}
 }
+
+func TestRestartKeepsVote(t *testing.T) {
+	const term = 7
+	s, _ := newTestSim(t, noCrash(1))
+	vreq := func(from uint64) pb.Message {
+		return pb.Message{Type: pb.MsgVote, From: from, To: 1, Term: term}
+	}
+	s.push(event{at: 1, kind: evDeliver, node: 1, msg: vreq(2)})
+	if err := s.RunUntil(1); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.nodes[0].Status(); st.Term != term || st.Vote != 2 {
+		t.Fatalf("before kill: %+v", st)
+	}
+	if err := s.Kill(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Revive(1); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.nodes[0].Status(); st.Term != term || st.Vote != 2 {
+		t.Fatalf("after revive: %+v, want term %d vote 2", st, term)
+	}
+	s.push(event{at: 2, kind: evDeliver, node: 1, msg: vreq(3)})
+	if err := s.RunUntil(2); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.nodes[0].Status(); st.Term != term || st.Vote != 2 {
+		t.Fatalf("after rival vote request: %+v", st)
+	}
+	rejected := false
+	for _, e := range s.q {
+		if e.kind == evDeliver && e.msg.Type == pb.MsgVoteResp && e.msg.To == 3 {
+			if !e.msg.Reject || e.msg.Term != term {
+				t.Fatalf("rival must be rejected at term %d: %+v", term, e.msg)
+			}
+			rejected = true
+		}
+	}
+	if !rejected {
+		t.Fatal("no vote response to rival found in queue")
+	}
+	if s.disks[0].hs.Vote != 2 || s.disks[0].hs.Term != term {
+		t.Fatalf("disk hs = %+v", s.disks[0].hs)
+	}
+}
