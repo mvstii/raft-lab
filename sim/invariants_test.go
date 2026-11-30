@@ -3,6 +3,7 @@ package sim
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/mvstii/raft-lab/raft"
@@ -94,4 +95,22 @@ func TestTermMonotonicDetects(t *testing.T) {
 		return raft.Status{ID: id, Term: uint64(10 - tick)}
 	})
 	wantInvariant(t, err, "TermMonotonic")
+}
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+func TestRunJoinsTraceErrorWithInvariant(t *testing.T) {
+	cfg := noCrash(1)
+	cfg.NewNode = func(c raft.Config) (raft.Node, error) {
+		return &scriptNode{id: c.ID, st: raft.Status{ID: c.ID}, script: func(id uint64, tick int) raft.Status {
+			return raft.Status{ID: id, Term: 1, Lead: id, State: raft.StateLeader}
+		}}, nil
+	}
+	_, err := Run(cfg, failWriter{})
+	wantInvariant(t, err, "ElectionSafety")
+	if err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatalf("trace write error swallowed: %v", err)
+	}
 }

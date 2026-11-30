@@ -124,7 +124,10 @@ func Run(cfg Config, trace io.Writer) (Result, error) {
 		return Result{}, err
 	}
 	if err := s.RunUntil(cfg.DurationMs); err != nil {
-		_, _ = s.Close() // ihlal izi diske yazılabilsin
+		_, cerr := s.Close() // ihlal izi diske yazılabilsin; yazım hatası yutulmaz
+		if cerr != nil && !errors.Is(err, cerr) {
+			err = errors.Join(err, cerr)
+		}
 		return Result{}, err
 	}
 	return s.Close()
