@@ -1,0 +1,73 @@
+package raft
+
+import pb "github.com/mvstii/raft-lab/raft/raftpb"
+
+// node boş çekirdektir: tek gerçek kural Raft §5.1 (daha yüksek terim görünce
+// terime geç, oyu sıfırla). Seçim ve çoğaltma H2-H3'tedir.
+type node struct {
+	id        uint64
+	peers     []uint64 // sıralı
+	hs        pb.HardState
+	prevHS    pb.HardState // son Advance edilen (diskte olduğu bilinen)
+	msgs      []pb.Message
+	unstable  []Entry
+	committed []Entry
+	ticks     uint64
+}
+
+func (n *node) Step(m pb.Message) error {
+	if m.Type == pb.MsgNone {
+		return ErrBadMessage
+	}
+	if m.To != n.id {
+		return ErrWrongNode
+	}
+	if m.From == 0 || m.From == n.id || !hasPeer(n.peers, m.From) {
+		return ErrUnknownPeer
+	}
+	if m.Term > n.hs.Term {
+		n.hs.Term = m.Term
+		n.hs.Vote = 0
+	}
+	return nil
+}
+
+func (n *node) Tick() { n.ticks++ }
+
+func (n *node) Propose(cmd []byte) (index, term uint64, ok bool) { return 0, 0, false }
+
+// Ready yan etkisizdir: Advance'e kadar aynı içeriği (artı yeni gelenleri) verir.
+func (n *node) Ready() Ready {
+	var r Ready
+	if n.hs != n.prevHS {
+		r.HardState = n.hs
+	}
+	r.Entries = cloneEntries(n.unstable)
+	if len(n.msgs) > 0 {
+		r.Messages = append([]pb.Message(nil), n.msgs...)
+	}
+	r.Committed = cloneEntries(n.committed)
+	return r
+}
+
+// Advance tam bir Ready→Advance çiftini onaylar; r'deki kadar ön eki siler.
+// Eski/çift/fazla Ready panic eder.
+func (n *node) Advance(r Ready) {
+	if r.Snapshot != nil || len(r.Messages) > len(n.msgs) ||
+		len(r.Entries) > len(n.unstable) || len(r.Committed) > len(n.committed) {
+		panic("raft: Advance with stale Ready")
+	}
+	if !pb.IsEmptyHardState(r.HardState) {
+		n.prevHS = r.HardState
+	}
+	n.msgs = n.msgs[len(r.Messages):]
+	n.unstable = n.unstable[len(r.Entries):]
+	n.committed = n.committed[len(r.Committed):]
+}
+
+func cloneEntries(es []Entry) []Entry {
+	if len(es) == 0 {
+		return nil
+	}
+	return append([]Entry(nil), es...)
+}

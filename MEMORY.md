@@ -12,6 +12,9 @@ Bu dosya oturumlar arasında öğrenilen mimari kararları, çözülen kritik bu
 - KURAL: Alt ajan raporları doğrulanmadan uygulanmaz; iddiayı komutla kontrol et.
 - KURAL: Ajan tanımını değiştirdikten sonra yeni oturumda dene.
 - KURAL (guard): Bir kanca işlemi engellerse dur; hangi kuralın neyi engellediğini kullanıcıya bildir. Başka araçla veya yazımı değiştirerek aşma.
+- KURAL (Go test): Özel test bayrağı (`-seeds`) `go test` kalıbındaki TÜM paketlere geçer; tanımlamayan paket "flag provided but not defined" ile düşer → kalıbı dar tut (`./raft ./sim`) veya bayrağı her test paketinde tanımla; `./...` ile bayrak verme.
+- KARAR (determinizm): İz hash'i = JSONL dosya baytlarının SHA-256'sı; ize tohum/zaman/yol/hostname yazılmaz; sim'de iki ayrı PCG akışı (fault/net), olay sırası (at, seq), map gezinmesi yok. Platformlar arası eşitlik ancak altın hash testiyle kanıtlanır.
+- KURAL (harness): `aegis-test-runner` Bash izin listesi `.claude/agents/aegis-test-runner.md` kancasındaki argümanlardır; yeni dil/araç (Go: `go gofmt`) eklenince oraya da eklenir (2026-11-30, yeni oturumda geçerli).
 
 ## Aşama Durumu
 - Kurulum yapıldı. 2026-11-30: aktif iş = 1. hafta (`SPEC.md`); durum tablosu `PROJE.md`.

@@ -1,0 +1,106 @@
+package main
+
+import (
+	"bytes"
+	"flag"
+	"os"
+	"path/filepath"
+	"regexp"
+	"testing"
+)
+
+// -seeds: `go test ./... -seeds=N` bu pakette kullanılmasa da düşmesin.
+var _ = flag.Int("seeds", 20, "kullanılmaz")
+
+var outRe = regexp.MustCompile(`^seed=1 nodes=3 sim=10s events=\d+ hash=[0-9a-f]{6}\n$`)
+
+func TestRunOutputFormat(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := run([]string{"-seed", "1"}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	if !outRe.MatchString(out.String()) {
+		t.Fatalf("bad output %q", out.String())
+	}
+}
+
+func TestRunDeterministic(t *testing.T) {
+	dir := t.TempDir()
+	var outs [2]string
+	var files [2][]byte
+	for i := range outs {
+		p := filepath.Join(dir, "t"+string(rune('a'+i))+".jsonl")
+		var out, errb bytes.Buffer
+		if code := run([]string{"-seed", "7", "-trace", p}, &out, &errb); code != 0 {
+			t.Fatalf("exit %d: %s", code, errb.String())
+		}
+		outs[i] = out.String()
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[i] = b
+	}
+	if outs[0] != outs[1] {
+		t.Fatalf("stdout differs: %q vs %q", outs[0], outs[1])
+	}
+	if !bytes.Equal(files[0], files[1]) || len(files[0]) == 0 {
+		t.Fatal("trace files differ or empty")
+	}
+	if bytes.Contains(files[0], []byte{'\r'}) {
+		t.Fatal("CR in trace file")
+	}
+}
+
+func TestRunDifferentSeed(t *testing.T) {
+	var a, b, e bytes.Buffer
+	run([]string{"-seed", "1"}, &a, &e)
+	run([]string{"-seed", "2"}, &b, &e)
+	if a.String() == b.String() {
+		t.Fatalf("seed 1 and 2 give same line %q", a.String())
+	}
+}
+
+func TestRunBadFlags(t *testing.T) {
+	cases := [][]string{
+		{"-bogus"},
+		{"-seed", "-1"},
+		{"-seed", "x"},
+		{"-duration", "1500us"},
+		{"-duration", "0"},
+		{"-duration", "-5s"},
+		{"-nodes", "0"},
+		{"-nodes", "16"},
+		{"-duration", "25h"},
+		{"extra"},
+	}
+	for _, args := range cases {
+		var out, errb bytes.Buffer
+		if code := run(args, &out, &errb); code != 2 {
+			t.Errorf("%v: exit %d, want 2", args, code)
+		}
+		if out.Len() != 0 {
+			t.Errorf("%v: stdout not empty", args)
+		}
+	}
+}
+
+func TestRunTraceUnwritable(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "no-such-dir", "t.jsonl")
+	var out, errb bytes.Buffer
+	if code := run([]string{"-trace", p}, &out, &errb); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	if out.Len() != 0 {
+		t.Fatal("stdout must be empty on failure")
+	}
+}
+
+func TestRunSmallCluster(t *testing.T) {
+	for _, n := range []string{"1", "2", "5"} {
+		var out, errb bytes.Buffer
+		if code := run([]string{"-nodes", n}, &out, &errb); code != 0 {
+			t.Fatalf("nodes=%s exit %d: %s", n, code, errb.String())
+		}
+	}
+}
