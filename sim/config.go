@@ -89,3 +89,19 @@ func (c Config) Validate() error {
 	}
 	return nil
 }
+
+// ChaosConfig 5 düğümlü, tüm H2 hatalarının açık olduğu yapılandırmayı döner.
+func ChaosConfig(seed uint64) Config {
+	const nodes = 5
+	return Config{
+		Seed:       seed,
+		Nodes:      nodes,
+		DurationMs: 10_000,
+		Net:        NetConfig{MinDelayMs: 1, MaxDelayMs: 15, SpikePermille: 50, SpikeMaxMs: 200},
+		Faults: Faults{
+			CrashMeanMs: 2000, DownMinMs: 200, DownMaxMs: 1500, MaxDown: 2,
+			PartitionMeanMs: 3000, PartMinMs: 200, PartMaxMs: 2000,
+			DropPermille: 50, DupPermille: 20,
+		},
+	}
+}
