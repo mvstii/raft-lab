@@ -51,3 +51,4 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 ## Devir notu (her oturum sonunda güncelle)
 - 2026-11-30: Plan incelendi, adım sayfası yayımlandı, `SPEC.md` = 1. hafta hedefleri. Henüz Go kodu yok. Sıradaki: Adım 0 kararları + `go.mod`.
 - 2026-11-30 (2): H1 kodu `feat/hafta1-iskelet` dalında (implementer-sonnet → reviewer-guard → düzeltmeler). Testler, -seeds=200, -race yeşil; altın hash seed 1 = `b65a38cb…` (sim `TestGoldenHashSeed1`). Açık: R3 Advance çift çağrı denetimi → H2; Linux CI'da altın hash teyidi. `aegis-test-runner` izin listesine `go gofmt` eklendi (yeni oturumda geçerli). Sıradaki: PR'ı CI yeşilse birleştir, H2 (3A lider seçimi) SPEC'ini yaz.
+- 2026-11-30 (3): PR #1 (H1, CI yeşil) ve PR #2 (README, #1 üstüne yığılı) kullanıcı incelemesinde. #1 birleşince #2 tabanı main yapılır. Kullanıcıda: PR okuma, README "Hafta 1" 3 cümle, §5/§5.2 okuması. Sonraki oturum: "2. haftaya başla" → H2 SPEC (architect-planner high).
