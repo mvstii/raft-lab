@@ -14,6 +14,9 @@ type node struct {
 	committed []Entry
 	ticks     uint64
 	advGen    uint64 // 1'den başlar, her Advance'te artar (K4)
+	state     StateType
+	lead      uint64
+	rand      Rand
 }
 
 func (n *node) Step(m pb.Message) error {
@@ -72,4 +75,8 @@ func cloneEntries(es []Entry) []Entry {
 		return nil
 	}
 	return append([]Entry(nil), es...)
+}
+
+func (n *node) Status() Status {
+	return Status{ID: n.id, Term: n.hs.Term, Vote: n.hs.Vote, Lead: n.lead, State: n.state}
 }

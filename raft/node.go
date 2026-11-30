@@ -28,6 +28,7 @@ type Node interface {
 	Propose(cmd []byte) (index, term uint64, ok bool) // lider değilse ok=false
 	Ready() Ready                                     // dışarı çıkacak her şey
 	Advance(Ready)                                    // "bunları işledim" onayı
+	Status() Status                                   // gözlem: yan etkisiz
 }
 
 // Ready dışarı çıkacak işleri taşır. Sürücü sırası: HardState+Entries diske,
@@ -56,6 +57,7 @@ type Config struct {
 	ElectionTick, HeartbeatTick int
 	HardState                   HardState
 	Entries                     []Entry
+	Rand                        Rand // seçim zaman aşımı rastgeleliği; nil olamaz
 }
 
 // NewNode yapılandırmayı doğrular ve düğümü kurar. Peers kopyalanıp sıralanır.
@@ -82,6 +84,9 @@ func NewNode(c Config) (Node, error) {
 	}
 	if !self {
 		return nil, errors.New("raft: config: ID must be in Peers")
+	}
+	if c.Rand == nil {
+		return nil, errors.New("raft: config: Rand must not be nil")
 	}
 	if c.HeartbeatTick <= 0 || c.ElectionTick <= c.HeartbeatTick {
 		return nil, errors.New("raft: config: need HeartbeatTick > 0 and ElectionTick > HeartbeatTick")
@@ -111,6 +116,7 @@ func NewNode(c Config) (Node, error) {
 		hs:     c.HardState,
 		prevHS: c.HardState,
 		advGen: 1,
+		rand:   c.Rand,
 	}, nil
 }
 

@@ -306,7 +306,10 @@ func (f *fakeNode) Step(m pb.Message) error {
 	}
 	return nil
 }
-func (f *fakeNode) Tick()                                        {}
+func (f *fakeNode) Tick() {}
+func (f *fakeNode) Status() raft.Status {
+	return raft.Status{ID: f.id, Term: f.hs.Term, Vote: f.hs.Vote}
+}
 func (f *fakeNode) Propose([]byte) (index, term uint64, ok bool) { return 0, 0, false }
 func (f *fakeNode) Advance(r raft.Ready) {
 	if !pb.IsEmptyHardState(r.HardState) {

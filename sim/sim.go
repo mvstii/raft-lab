@@ -20,6 +20,7 @@ const (
 	maxDrainLoops = 64
 	faultStream   = 0x6661756c74 // "fault"
 	netStream     = 0x6e6574     // "net"
+	raftStream    = 0x72616674   // "raft"
 )
 
 // Result bir koşunun özeti. Events iz satırı sayısıdır.
@@ -135,6 +136,7 @@ func (s *Sim) newIncarnation(id uint64) (raft.Node, error) {
 		HeartbeatTick: heartbeatTick,
 		HardState:     d.hs,
 		Entries:       d.entries,
+		Rand:          rand.New(rand.NewPCG(s.cfg.Seed, raftStream+id<<16+s.gen[id-1])),
 	})
 }
 

@@ -9,7 +9,7 @@ import (
 )
 
 func baseConfig() Config {
-	return Config{ID: 1, Peers: []uint64{1, 2, 3}, ElectionTick: 10, HeartbeatTick: 1}
+	return Config{ID: 1, Peers: []uint64{1, 2, 3}, ElectionTick: 10, HeartbeatTick: 1, Rand: fakeRand{}}
 }
 
 func mustNode(t *testing.T, c Config) Node {
@@ -262,5 +262,31 @@ func TestAdvanceOlderReadyOfSameGenOK(t *testing.T) {
 	n.Advance(old) // aynı nesil: eski ama geçerli ön ek
 	if r := n.Ready(); r.HardState != (pb.HardState{Term: 3}) {
 		t.Fatalf("HardState = %+v", r.HardState)
+	}
+}
+
+// fakeRand her çağrıda sabit k döner (n'e kırpılmaz; testler k<n seçer).
+type fakeRand struct{ k uint64 }
+
+func (f fakeRand) Uint64N(n uint64) uint64 { return f.k }
+
+func TestNewNodeRequiresRand(t *testing.T) {
+	c := baseConfig()
+	c.Rand = nil
+	if _, err := NewNode(c); err == nil {
+		t.Fatal("nil Rand must be rejected")
+	}
+}
+
+func TestStatusFreshFollower(t *testing.T) {
+	c := baseConfig()
+	c.HardState = pb.HardState{Term: 3, Vote: 2}
+	n := mustNode(t, c)
+	want := Status{ID: 1, Term: 3, Vote: 2, Lead: 0, State: StateFollower}
+	if got := n.Status(); got != want {
+		t.Fatalf("Status = %+v, want %+v", got, want)
+	}
+	if StateFollower.String() != "follower" || StateCandidate.String() != "candidate" || StateLeader.String() != "leader" {
+		t.Fatal("StateType.String")
 	}
 }
