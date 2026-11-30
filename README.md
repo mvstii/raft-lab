@@ -73,9 +73,9 @@ etrafına giydirilen bir kabuktur.
 <!-- Her Cumartesi 3 cümle. En yeni üstte. -->
 
 ### Hafta 1
-- …
-- …
-- …
+- Çekirdeği I/O'suz tutmak (zaman `Tick()`, mesaj `Step()`, çıktı `Ready()`) tüm zamanı ve ağı simülatöre bıraktı; aynı tohum her seferinde aynı iz hash'ini veriyor.
+- Go'da map yineleme sırası rastgele; determinizm için her yerde sıralı dilim kullanmak zorunda kaldım.
+- Seed 1 altın hash testi Windows'ta ve Linux CI'da aynı sonucu verdi; platform kaymasını erken yakalayan ucuz bir alarm.
 
 ## Kaynaklar
 
