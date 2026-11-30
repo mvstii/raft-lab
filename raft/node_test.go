@@ -229,3 +229,38 @@ func TestAdvanceStaleReadyPanics(t *testing.T) {
 		}()
 	}
 }
+
+func mustPanic(t *testing.T, name string, f func()) {
+	t.Helper()
+	defer func() {
+		if recover() == nil {
+			t.Errorf("%s: did not panic", name)
+		}
+	}()
+	f()
+}
+
+func TestAdvanceTwicePanics(t *testing.T) {
+	n := mustNode(t, baseConfig())
+	_ = n.Step(pb.Message{Type: pb.MsgHeartbeat, From: 2, To: 1, Term: 2})
+	r := n.Ready()
+	n.Advance(r)
+	mustPanic(t, "second Advance", func() { n.Advance(r) })
+}
+
+func TestAdvanceWithoutReadyPanics(t *testing.T) {
+	n := mustNode(t, baseConfig())
+	mustPanic(t, "zero Ready", func() { n.Advance(Ready{}) })
+}
+
+func TestAdvanceOlderReadyOfSameGenOK(t *testing.T) {
+	n := mustNode(t, baseConfig())
+	_ = n.Step(pb.Message{Type: pb.MsgHeartbeat, From: 2, To: 1, Term: 2})
+	old := n.Ready()
+	_ = n.Step(pb.Message{Type: pb.MsgHeartbeat, From: 2, To: 1, Term: 3})
+	_ = n.Ready()
+	n.Advance(old) // aynı nesil: eski ama geçerli ön ek
+	if r := n.Ready(); r.HardState != (pb.HardState{Term: 3}) {
+		t.Fatalf("HardState = %+v", r.HardState)
+	}
+}

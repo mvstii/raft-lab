@@ -38,6 +38,8 @@ type Ready struct {
 	Messages  []pb.Message // diskten SONRA gönderilecekler
 	Committed []Entry      // KV'ye uygulanacaklar
 	Snapshot  *Snapshot
+
+	gen uint64 // dışa kapalı: hangi Ready→Advance neslinden (K4)
 }
 
 // IsEmpty r'de işlenecek hiçbir şey yoksa true döner.
@@ -108,6 +110,7 @@ func NewNode(c Config) (Node, error) {
 		peers:  peers,
 		hs:     c.HardState,
 		prevHS: c.HardState,
+		advGen: 1,
 	}, nil
 }
 

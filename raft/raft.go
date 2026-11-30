@@ -13,6 +13,7 @@ type node struct {
 	unstable  []Entry
 	committed []Entry
 	ticks     uint64
+	advGen    uint64 // 1'den başlar, her Advance'te artar (K4)
 }
 
 func (n *node) Step(m pb.Message) error {
@@ -38,7 +39,7 @@ func (n *node) Propose(cmd []byte) (index, term uint64, ok bool) { return 0, 0, 
 
 // Ready yan etkisizdir: Advance'e kadar aynı içeriği (artı yeni gelenleri) verir.
 func (n *node) Ready() Ready {
-	var r Ready
+	r := Ready{gen: n.advGen}
 	if n.hs != n.prevHS {
 		r.HardState = n.hs
 	}
@@ -53,7 +54,7 @@ func (n *node) Ready() Ready {
 // Advance tam bir Ready→Advance çiftini onaylar; r'deki kadar ön eki siler.
 // Eski/çift/fazla Ready panic eder.
 func (n *node) Advance(r Ready) {
-	if r.Snapshot != nil || len(r.Messages) > len(n.msgs) ||
+	if r.gen != n.advGen || r.Snapshot != nil || len(r.Messages) > len(n.msgs) ||
 		len(r.Entries) > len(n.unstable) || len(r.Committed) > len(n.committed) {
 		panic("raft: Advance with stale Ready")
 	}
@@ -63,6 +64,7 @@ func (n *node) Advance(r Ready) {
 	n.msgs = n.msgs[len(r.Messages):]
 	n.unstable = n.unstable[len(r.Entries):]
 	n.committed = n.committed[len(r.Committed):]
+	n.advGen++
 }
 
 func cloneEntries(es []Entry) []Entry {
