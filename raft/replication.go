@@ -136,3 +136,40 @@ func wellFormedApp(m pb.Message) bool {
 	}
 	return true
 }
+
+// handleAppendResp lider tarafı: yalnız aynı term'de ve liderken işlenir.
+// Başarı: match=max, next=max(next, match+1), commit dene. Red (K9): yalnız
+// m.Index==next-1 ve match'in üstündeyse geri sar, hemen yeniden gönder.
+func (n *node) handleAppendResp(m pb.Message) {
+	if n.state != StateLeader || m.Term != n.hs.Term {
+		return
+	}
+	i := n.peerIndex(m.From)
+	if !m.Reject {
+		if m.Index > n.lastIndex() || m.Index <= n.match[i] {
+			return
+		}
+		n.match[i] = m.Index
+		n.next[i] = max(n.next[i], m.Index+1)
+		n.maybeCommit()
+		return
+	}
+	if m.Index != n.next[i]-1 || m.Index <= n.match[i] {
+		return
+	}
+	nn := m.RejectHint
+	if m.LogTerm != 0 {
+		for j := n.lastIndex(); j >= 1; j-- {
+			if n.term(j) == m.LogTerm {
+				nn = j + 1
+				break
+			}
+			if n.term(j) < m.LogTerm {
+				break
+			}
+		}
+	}
+	nn = min(nn, m.Index)
+	n.next[i] = max(nn, n.match[i]+1)
+	n.sendAppend(i)
+}

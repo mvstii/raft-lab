@@ -55,6 +55,8 @@ func (n *node) Step(m pb.Message) error {
 		n.handleHeartbeat(m)
 	case pb.MsgApp:
 		n.handleAppend(m)
+	case pb.MsgAppResp:
+		n.handleAppendResp(m)
 	case pb.MsgVoteResp:
 		n.handleVoteResp(m)
 	}
