@@ -5,18 +5,20 @@ import pb "github.com/mvstii/raft-lab/raft/raftpb"
 // node boş çekirdektir: tek gerçek kural Raft §5.1 (daha yüksek terim görünce
 // terime geç, oyu sıfırla). Seçim ve çoğaltma H2-H3'tedir.
 type node struct {
-	id        uint64
-	peers     []uint64 // sıralı
-	hs        pb.HardState
-	prevHS    pb.HardState // son Advance edilen (diskte olduğu bilinen)
-	msgs      []pb.Message
-	unstable  []Entry
-	committed []Entry
-	ticks     uint64
-	advGen    uint64 // 1'den başlar, her Advance'te artar (K4)
-	state     StateType
-	lead      uint64
-	rand      Rand
+	id                                uint64
+	peers                             []uint64 // sıralı
+	hs                                pb.HardState
+	prevHS                            pb.HardState // son Advance edilen (diskte olduğu bilinen)
+	msgs                              []pb.Message
+	unstable                          []Entry
+	committed                         []Entry
+	electionTick, heartbeatTick       int
+	electionElapsed, heartbeatElapsed int
+	timeout                           int    // bu turun rastgele seçim zaman aşımı (tık)
+	advGen                            uint64 // 1'den başlar, her Advance'te artar (K4)
+	state                             StateType
+	lead                              uint64
+	rand                              Rand
 }
 
 func (n *node) Step(m pb.Message) error {
@@ -36,7 +38,12 @@ func (n *node) Step(m pb.Message) error {
 	return nil
 }
 
-func (n *node) Tick() { n.ticks++ }
+func (n *node) Tick() {
+	if n.state == StateLeader {
+		return // tickHeartbeat adım 7
+	}
+	n.tickElection()
+}
 
 func (n *node) Propose(cmd []byte) (index, term uint64, ok bool) { return 0, 0, false }
 

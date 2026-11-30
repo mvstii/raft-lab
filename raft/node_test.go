@@ -171,9 +171,9 @@ func TestStepRejects(t *testing.T) {
 	}
 }
 
-func TestTickNoReady(t *testing.T) {
+func TestTickBelowTimeoutNoReady(t *testing.T) {
 	n := mustNode(t, baseConfig())
-	for i := 0; i < 1000; i++ {
+	for i := 0; i < 9; i++ {
 		n.Tick()
 	}
 	if r := n.Ready(); !r.IsEmpty() {
@@ -288,5 +288,24 @@ func TestStatusFreshFollower(t *testing.T) {
 	}
 	if StateFollower.String() != "follower" || StateCandidate.String() != "candidate" || StateLeader.String() != "leader" {
 		t.Fatal("StateType.String")
+	}
+}
+
+func TestElectionTimeoutRange(t *testing.T) {
+	const et = 10
+	for k := uint64(0); k < et; k++ {
+		c := baseConfig()
+		c.Rand = fakeRand{k: k}
+		n := mustNode(t, c)
+		for i := 0; i < et+int(k)-1; i++ {
+			n.Tick()
+		}
+		if st := n.Status(); st.State != StateFollower || st.Term != 0 {
+			t.Fatalf("k=%d: candidate too early: %+v", k, st)
+		}
+		n.Tick()
+		if st := n.Status(); st.State != StateCandidate || st.Term != 1 {
+			t.Fatalf("k=%d: not candidate at tick ET+k: %+v", k, st)
+		}
 	}
 }

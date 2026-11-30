@@ -414,7 +414,7 @@ func TestStaleReviveIgnoredAfterManualKillCycle(t *testing.T) {
 func TestGoldenHashSeed1(t *testing.T) {
 	// toolchain/platform kayması veya bilinçli iz formatı değişikliğinde güncellenir;
 	// güncelleme PR'da gerekçelendirilir. Linux CI'da geçmesi Windows ile eşitliği dolaylı kanıtlar.
-	const want = "b65a38cb98940a7b8e2a2936ba07160ca89ddf3c1327e7c81698e5867cf99082"
+	const want = "36af7820316511d257bc856622626ceb381b2bc766772068e435dbee81d820f8"
 	r, err := Run(DefaultConfig(1), nil)
 	if err != nil {
 		t.Fatal(err)

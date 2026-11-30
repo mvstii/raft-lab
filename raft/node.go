@@ -110,14 +110,18 @@ func NewNode(c Config) (Node, error) {
 	if c.HardState.Commit > uint64(len(c.Entries)) {
 		return nil, errors.New("raft: config: Commit beyond last entry")
 	}
-	return &node{
-		id:     c.ID,
-		peers:  peers,
-		hs:     c.HardState,
-		prevHS: c.HardState,
-		advGen: 1,
-		rand:   c.Rand,
-	}, nil
+	nd := &node{
+		id:            c.ID,
+		peers:         peers,
+		hs:            c.HardState,
+		prevHS:        c.HardState,
+		advGen:        1,
+		rand:          c.Rand,
+		electionTick:  c.ElectionTick,
+		heartbeatTick: c.HeartbeatTick,
+	}
+	nd.resetElectionTimer()
+	return nd, nil
 }
 
 func hasPeer(sorted []uint64, id uint64) bool {
