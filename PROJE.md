@@ -22,8 +22,8 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 | Adım | İçerik | Etiket | Durum |
 |---|---|---|---|
 | 0 | İlk 3 gün: okuma, repo, kurulum, kararlar | — | ✅ (okuma hariç) |
-| H1 | İskelet, Node arayüzü, simülatör, JSONL iz | — | 🔄 PR açık (`feat/hafta1-iskelet`) |
-| H2 | Lider seçimi (3A), hata menüsü | v0.1-secim | ☐ |
+| H1 | İskelet, Node arayüzü, simülatör, JSONL iz | — | ✅ PR #1, #2 birleşti |
+| H2 | Lider seçimi (3A), hata menüsü | v0.1-secim | 🔄 `feat/hafta2-secim` (SPEC) |
 | H3 | Log çoğaltma (3B), Şekil 8 testi | v0.2-kayit | ☐ |
 | H4 | Kalıcılık (3C, bbolt) + iz görüntüleyici | — | ☐ |
 | H5 | Snapshot (3D), 5 bug bayrağı, gecelik 10k | — | ☐ |
