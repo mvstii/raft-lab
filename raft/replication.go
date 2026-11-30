@@ -82,3 +82,57 @@ func (n *node) sendAppend(i int) {
 	n.msgs = append(n.msgs, pb.Message{Type: pb.MsgApp, From: n.id, To: n.peers[i], Term: n.hs.Term,
 		LogTerm: n.term(prev), Index: prev, Entries: es, Commit: n.hs.Commit})
 }
+
+// handleAppend follower tarafı (§5.3). m.Term == n.hs.Term varsayılır (düşük term
+// Step'te reddedildi, yüksek term follower yaptı). Bozuk veya commit'i kesecek
+// MsgApp yanıtsız yok sayılır (K12).
+func (n *node) handleAppend(m pb.Message) {
+	if !wellFormedApp(m) {
+		return
+	}
+	switch n.state {
+	case StateLeader:
+		return // aynı term'de ikinci lider yok; yok say (K5)
+	case StateCandidate:
+		n.becomeFollower(n.hs.Term, m.From)
+	default:
+		n.lead = m.From
+		n.resetElectionTimer()
+	}
+	resp := pb.Message{Type: pb.MsgAppResp, From: n.id, To: m.From, Term: n.hs.Term}
+	if !n.matchTerm(m.Index, m.LogTerm) {
+		resp.Reject, resp.Index = true, m.Index
+		if m.Index > n.lastIndex() {
+			resp.RejectHint = n.lastIndex() + 1
+		} else {
+			ct := n.term(m.Index)
+			first := m.Index
+			for first > 1 && n.term(first-1) == ct {
+				first--
+			}
+			resp.LogTerm, resp.RejectHint = ct, first
+		}
+		n.msgs = append(n.msgs, resp)
+		return
+	}
+	// m.Index ≤ lastIndex burada garanti; toplama güvenli.
+	if !n.truncateAppend(m.Entries) {
+		return
+	}
+	lastNew := m.Index + uint64(len(m.Entries))
+	if c := min(m.Commit, lastNew); c > n.hs.Commit {
+		n.hs.Commit = c
+	}
+	resp.Index = lastNew
+	n.msgs = append(n.msgs, resp)
+}
+
+// wellFormedApp girdilerin m.Index+1'den ardışık, term'lerinin 1..m.Term olduğunu doğrular.
+func wellFormedApp(m pb.Message) bool {
+	for i, e := range m.Entries {
+		if e.Index <= m.Index || e.Index-m.Index != uint64(i)+1 || e.Term == 0 || e.Term > m.Term {
+			return false
+		}
+	}
+	return true
+}

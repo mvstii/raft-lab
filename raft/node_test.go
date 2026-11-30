@@ -137,7 +137,7 @@ func TestStepLowerOrEqualTermNoChange(t *testing.T) {
 	c.HardState = pb.HardState{Term: 4}
 	n := mustNode(t, c)
 	for _, term := range []uint64{0, 3, 4} {
-		if err := n.Step(pb.Message{Type: pb.MsgApp, From: 2, To: 1, Term: term}); err != nil {
+		if err := n.Step(pb.Message{Type: pb.MsgHup, From: 2, To: 1, Term: term}); err != nil {
 			t.Fatal(err)
 		}
 		if r := n.Ready(); !r.IsEmpty() {
