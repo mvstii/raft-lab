@@ -3,6 +3,8 @@ package raft
 import (
 	"reflect"
 	"testing"
+
+	pb "github.com/mvstii/raft-lab/raft/raftpb"
 )
 
 func TestProposeEmptyRejected(t *testing.T) {
@@ -72,5 +74,27 @@ func TestBecomeLeaderProgressInit(t *testing.T) {
 	n := leader3(t).(*node)
 	if !reflect.DeepEqual(n.next, []uint64{1, 1, 1}) || !reflect.DeepEqual(n.match, []uint64{1, 0, 0}) {
 		t.Fatalf("next=%v match=%v", n.next, n.match)
+	}
+}
+
+func TestAppBatchCapped64(t *testing.T) {
+	n := candidate(t, 1, 2, 3)
+	n.Advance(n.Ready())
+	n.Advance(step(t, n, voteResp(2, 1, false)))
+	for i := 0; i < 99; i++ {
+		if _, _, ok := n.Propose([]byte("x")); !ok {
+			t.Fatal("Propose refused")
+		}
+	}
+	n.Tick()
+	r := n.Ready()
+	if len(r.Messages) != 2 {
+		t.Fatalf("Messages = %d", len(r.Messages))
+	}
+	for _, m := range r.Messages {
+		if m.Type != pb.MsgApp || m.Index != 0 || m.LogTerm != 0 || len(m.Entries) != 64 ||
+			m.Entries[0].Index != 1 || m.Entries[63].Index != 64 {
+			t.Fatalf("batch wrong: type=%v prev=%d len=%d", m.Type, m.Index, len(m.Entries))
+		}
 	}
 }

@@ -541,8 +541,8 @@ func TestLeaderHeartbeatsEveryHeartbeatTick(t *testing.T) {
 	want := func(r Ready) {
 		t.Helper()
 		exp := []pb.Message{
-			{Type: pb.MsgHeartbeat, From: 1, To: 2, Term: 1},
-			{Type: pb.MsgHeartbeat, From: 1, To: 3, Term: 1},
+			{Type: pb.MsgApp, From: 1, To: 2, Term: 1, Entries: []Entry{{Term: 1, Index: 1}}},
+			{Type: pb.MsgApp, From: 1, To: 3, Term: 1, Entries: []Entry{{Term: 1, Index: 1}}},
 		}
 		if !reflect.DeepEqual(r.Messages, exp) {
 			t.Fatalf("Messages = %+v", r.Messages)
@@ -632,7 +632,7 @@ func TestLeaderStepsDownOnHigherTerm(t *testing.T) {
 }
 
 func TestUnknownTypesIgnored(t *testing.T) {
-	for _, ty := range []pb.MessageType{pb.MsgApp, pb.MsgHup, pb.MsgSnap} {
+	for _, ty := range []pb.MessageType{pb.MsgHup, pb.MsgSnap} {
 		n := mustNode(t, baseConfig())
 		if r := step(t, n, pb.Message{Type: ty, From: 2, To: 1, Term: 0}); !r.IsEmpty() {
 			t.Fatalf("%v at same term changed state: %+v", ty, r)

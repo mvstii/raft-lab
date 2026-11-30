@@ -115,16 +115,7 @@ func (n *node) tickHeartbeat() {
 	n.heartbeatElapsed++
 	if n.heartbeatElapsed >= n.heartbeatTick {
 		n.heartbeatElapsed = 0
-		n.bcastHeartbeat()
-	}
-}
-
-func (n *node) bcastHeartbeat() {
-	for _, p := range n.peers {
-		if p == n.id {
-			continue
-		}
-		n.msgs = append(n.msgs, pb.Message{Type: pb.MsgHeartbeat, From: n.id, To: p, Term: n.hs.Term})
+		n.bcastAppend()
 	}
 }
 

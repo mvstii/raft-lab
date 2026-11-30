@@ -48,7 +48,7 @@ func (n *node) Step(m pb.Message) error {
 	switch m.Type {
 	case pb.MsgVote:
 		n.handleVote(m)
-	case pb.MsgHeartbeat:
+	case pb.MsgHeartbeat, pb.MsgApp: // MsgApp: geçici; adım 4'te handleAppend
 		n.handleHeartbeat(m)
 	case pb.MsgVoteResp:
 		n.handleVoteResp(m)

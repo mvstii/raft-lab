@@ -1,6 +1,10 @@
 package raft
 
-import "sort"
+import (
+	"sort"
+
+	pb "github.com/mvstii/raft-lab/raft/raftpb"
+)
 
 // Log çoğaltma, lider tarafı (Raft §5.3, §5.4.2).
 
@@ -17,7 +21,7 @@ func (n *node) becomeLeader() {
 		n.next[i] = n.lastIndex() + 1
 	}
 	n.appendLocal(nil)
-	n.bcastHeartbeat()
+	n.bcastAppend()
 }
 
 // appendLocal lider logunun sonuna bir girdi ekler (data sahiplenilir) ve kendi
@@ -51,4 +55,30 @@ func (n *node) maybeCommit() bool {
 		return true
 	}
 	return false
+}
+
+const maxAppBatch = 64
+
+// bcastAppend her peer'e MsgApp yollar (K8: kalp atışı ve çoğaltma tek mesaj).
+func (n *node) bcastAppend() {
+	for i, p := range n.peers {
+		if p != n.id {
+			n.sendAppend(i)
+		}
+	}
+}
+
+// sendAppend peer i'ye next[i]'den başlayan en çok 64 girdiyi prev denetimiyle yollar.
+func (n *node) sendAppend(i int) {
+	prev := n.next[i] - 1
+	var es []Entry
+	if last := n.lastIndex(); n.next[i] <= last {
+		hi := last
+		if hi-prev > maxAppBatch {
+			hi = prev + maxAppBatch
+		}
+		es = append(es, n.log[prev:hi]...)
+	}
+	n.msgs = append(n.msgs, pb.Message{Type: pb.MsgApp, From: n.id, To: n.peers[i], Term: n.hs.Term,
+		LogTerm: n.term(prev), Index: prev, Entries: es, Commit: n.hs.Commit})
 }
