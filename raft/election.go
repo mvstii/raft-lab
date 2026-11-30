@@ -64,6 +64,7 @@ func (n *node) becomeLeader() {
 	n.lead = n.id
 	n.heartbeatElapsed = 0
 	n.votes = nil
+	n.bcastHeartbeat()
 }
 
 // lastLog son log girdisinin term ve indeksini döner (boş log: 0, 0).
@@ -117,5 +118,37 @@ func (n *node) handleVoteResp(m pb.Message) {
 	n.votes[i] = 1
 	if n.quorumGranted() {
 		n.becomeLeader()
+	}
+}
+
+// tickHeartbeat lider için: her HeartbeatTick'te kalp atışı yayınlar.
+func (n *node) tickHeartbeat() {
+	n.heartbeatElapsed++
+	if n.heartbeatElapsed >= n.heartbeatTick {
+		n.heartbeatElapsed = 0
+		n.bcastHeartbeat()
+	}
+}
+
+func (n *node) bcastHeartbeat() {
+	for _, p := range n.peers {
+		if p == n.id {
+			continue
+		}
+		n.msgs = append(n.msgs, pb.Message{Type: pb.MsgHeartbeat, From: n.id, To: p, Term: n.hs.Term})
+	}
+}
+
+// handleHeartbeat m.Term == n.hs.Term varsayılır (yüksek term Step'te follower yaptı).
+// Aynı term'de başka liderin kalp atışı lidere gelirse yok sayılır (K5).
+func (n *node) handleHeartbeat(m pb.Message) {
+	switch n.state {
+	case StateLeader:
+		return
+	case StateCandidate:
+		n.becomeFollower(n.hs.Term, m.From)
+	default:
+		n.lead = m.From
+		n.resetElectionTimer()
 	}
 }

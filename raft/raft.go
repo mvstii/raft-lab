@@ -36,6 +36,9 @@ func (n *node) Step(m pb.Message) error {
 	if m.Term > n.hs.Term {
 		n.becomeFollower(m.Term, 0) // §5.1
 	} else if m.Term < n.hs.Term {
+		if m.Type == pb.MsgHeartbeat {
+			n.msgs = append(n.msgs, pb.Message{Type: pb.MsgHeartbeatResp, From: n.id, To: m.From, Term: n.hs.Term, Reject: true})
+		}
 		if m.Type == pb.MsgVote {
 			n.msgs = append(n.msgs, pb.Message{Type: pb.MsgVoteResp, From: n.id, To: m.From, Term: n.hs.Term, Reject: true})
 		}
@@ -44,6 +47,8 @@ func (n *node) Step(m pb.Message) error {
 	switch m.Type {
 	case pb.MsgVote:
 		n.handleVote(m)
+	case pb.MsgHeartbeat:
+		n.handleHeartbeat(m)
 	case pb.MsgVoteResp:
 		n.handleVoteResp(m)
 	}
@@ -52,7 +57,8 @@ func (n *node) Step(m pb.Message) error {
 
 func (n *node) Tick() {
 	if n.state == StateLeader {
-		return // tickHeartbeat adım 7
+		n.tickHeartbeat()
+		return
 	}
 	n.tickElection()
 }

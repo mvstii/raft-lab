@@ -137,7 +137,7 @@ func TestStepLowerOrEqualTermNoChange(t *testing.T) {
 	c.HardState = pb.HardState{Term: 4}
 	n := mustNode(t, c)
 	for _, term := range []uint64{0, 3, 4} {
-		if err := n.Step(pb.Message{Type: pb.MsgHeartbeat, From: 2, To: 1, Term: term}); err != nil {
+		if err := n.Step(pb.Message{Type: pb.MsgApp, From: 2, To: 1, Term: term}); err != nil {
 			t.Fatal(err)
 		}
 		if r := n.Ready(); !r.IsEmpty() {
@@ -511,5 +511,128 @@ func TestRejectsDoNotElect(t *testing.T) {
 	step(t, n, voteResp(3, 1, false))
 	if n.Status().State != StateCandidate {
 		t.Fatal("second response from same peer must not flip the count")
+	}
+}
+
+func hb(from, term uint64) pb.Message {
+	return pb.Message{Type: pb.MsgHeartbeat, From: from, To: 1, Term: term}
+}
+
+func leader3(t *testing.T) Node {
+	t.Helper()
+	n := candidate(t, 1, 2, 3)
+	n.Advance(step(t, n, voteResp(2, 1, false)))
+	return n
+}
+
+func TestLeaderHeartbeatsEveryHeartbeatTick(t *testing.T) {
+	c := baseConfig()
+	c.HeartbeatTick = 3
+	want := func(r Ready) {
+		t.Helper()
+		exp := []pb.Message{
+			{Type: pb.MsgHeartbeat, From: 1, To: 2, Term: 1},
+			{Type: pb.MsgHeartbeat, From: 1, To: 3, Term: 1},
+		}
+		if !reflect.DeepEqual(r.Messages, exp) {
+			t.Fatalf("Messages = %+v", r.Messages)
+		}
+	}
+	// seçilme anı: Advance edilmemiş olsa da yayın yapılmış olmalı
+	n2 := mustNode(t, c)
+	tickN(n2, 10)
+	n2.Advance(n2.Ready())
+	r := step(t, n2, voteResp(2, 1, false))
+	if len(r.Messages) != 2 {
+		t.Fatalf("no immediate broadcast: %+v", r)
+	}
+	n2.Advance(r)
+	for round := 0; round < 3; round++ {
+		tickN(n2, 2)
+		if r := n2.Ready(); len(r.Messages) != 0 {
+			t.Fatalf("early heartbeat: %+v", r)
+		}
+		n2.Tick()
+		r := n2.Ready()
+		want(r)
+		n2.Advance(r)
+	}
+}
+
+func TestHeartbeatResetsFollowerTimer(t *testing.T) {
+	n := mustNode(t, baseConfig())
+	tickN(n, 9)
+	r := step(t, n, hb(2, 0))
+	if len(r.Messages) != 0 {
+		t.Fatalf("valid heartbeat answered: %+v", r)
+	}
+	tickN(n, 9)
+	if st := n.Status(); st.State != StateFollower || st.Lead != 2 {
+		t.Fatalf("Status = %+v", st)
+	}
+	n.Tick()
+	if n.Status().State != StateCandidate {
+		t.Fatal("want candidate after full timeout")
+	}
+}
+
+func TestCandidateStepsDownOnSameTermHeartbeat(t *testing.T) {
+	n := candidate(t, 1, 2, 3)
+	n.Advance(n.Ready())
+	r := step(t, n, hb(3, 1))
+	if st := n.Status(); st != (Status{ID: 1, Term: 1, Vote: 1, Lead: 3, State: StateFollower}) {
+		t.Fatalf("Status = %+v", st)
+	}
+	if len(r.Messages) != 0 || !pb.IsEmptyHardState(r.HardState) {
+		t.Fatalf("Ready = %+v", r)
+	}
+}
+
+func TestStaleHeartbeatGetsRejectResp(t *testing.T) {
+	c := baseConfig()
+	c.HardState = pb.HardState{Term: 4}
+	n := mustNode(t, c)
+	r := step(t, n, hb(2, 3))
+	exp := []pb.Message{{Type: pb.MsgHeartbeatResp, From: 1, To: 2, Term: 4, Reject: true}}
+	if !reflect.DeepEqual(r.Messages, exp) || !pb.IsEmptyHardState(r.HardState) {
+		t.Fatalf("Ready = %+v", r)
+	}
+	// eski term'li HeartbeatResp yok sayılır
+	n.Advance(r)
+	if r := step(t, n, pb.Message{Type: pb.MsgHeartbeatResp, From: 2, To: 1, Term: 3}); !r.IsEmpty() {
+		t.Fatalf("stale resp: %+v", r)
+	}
+}
+
+func TestLeaderStepsDownOnHigherTerm(t *testing.T) {
+	n := leader3(t)
+	r := step(t, n, hb(2, 5))
+	if st := n.Status(); st != (Status{ID: 1, Term: 5, Vote: 0, Lead: 2, State: StateFollower}) {
+		t.Fatalf("Status = %+v", st)
+	}
+	if r.HardState != (pb.HardState{Term: 5}) {
+		t.Fatalf("HardState = %+v", r.HardState)
+	}
+	// aynı term'de ikinci liderin kalp atışı lideri düşürmez, panic de etmez (K5)
+	n2 := leader3(t)
+	step(t, n2, hb(2, 1))
+	if n2.Status().State != StateLeader {
+		t.Fatal("same-term heartbeat must not depose leader")
+	}
+}
+
+func TestUnknownTypesIgnored(t *testing.T) {
+	for _, ty := range []pb.MessageType{pb.MsgApp, pb.MsgHup, pb.MsgSnap} {
+		n := mustNode(t, baseConfig())
+		if r := step(t, n, pb.Message{Type: ty, From: 2, To: 1, Term: 0}); !r.IsEmpty() {
+			t.Fatalf("%v at same term changed state: %+v", ty, r)
+		}
+		r := step(t, n, pb.Message{Type: ty, From: 2, To: 1, Term: 7})
+		if r.HardState != (pb.HardState{Term: 7}) || len(r.Messages) != 0 {
+			t.Fatalf("%v higher term: %+v", ty, r)
+		}
+		if st := n.Status(); st.Lead != 0 || st.State != StateFollower {
+			t.Fatalf("%v: %+v", ty, st)
+		}
 	}
 }
