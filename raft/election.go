@@ -67,3 +67,15 @@ func (n *node) lastLog() (term, index uint64) {
 	e := n.log[len(n.log)-1]
 	return e.Term, e.Index
 }
+
+// handleVote §5.2 + §5.4.1 (K2). m.Term == n.hs.Term varsayılır.
+func (n *node) handleVote(m pb.Message) {
+	lt, li := n.lastLog()
+	upToDate := m.LogTerm > lt || (m.LogTerm == lt && m.Index >= li)
+	grant := (n.hs.Vote == 0 || n.hs.Vote == m.From) && upToDate
+	if grant {
+		n.hs.Vote = m.From
+		n.resetElectionTimer()
+	}
+	n.msgs = append(n.msgs, pb.Message{Type: pb.MsgVoteResp, From: n.id, To: m.From, Term: n.hs.Term, Reject: !grant})
+}

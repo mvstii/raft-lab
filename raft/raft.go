@@ -33,8 +33,16 @@ func (n *node) Step(m pb.Message) error {
 		return ErrUnknownPeer
 	}
 	if m.Term > n.hs.Term {
-		n.hs.Term = m.Term
-		n.hs.Vote = 0
+		n.becomeFollower(m.Term, 0) // §5.1
+	} else if m.Term < n.hs.Term {
+		if m.Type == pb.MsgVote {
+			n.msgs = append(n.msgs, pb.Message{Type: pb.MsgVoteResp, From: n.id, To: m.From, Term: n.hs.Term, Reject: true})
+		}
+		return nil
+	}
+	switch m.Type {
+	case pb.MsgVote:
+		n.handleVote(m)
 	}
 	return nil
 }

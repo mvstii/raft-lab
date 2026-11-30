@@ -115,7 +115,7 @@ func TestStepHigherTermClearsVote(t *testing.T) {
 	if r := n.Ready(); !r.IsEmpty() {
 		t.Fatalf("restore must not re-emit: %+v", r)
 	}
-	if err := n.Step(pb.Message{Type: pb.MsgVote, From: 3, To: 1, Term: 2}); err != nil {
+	if err := n.Step(pb.Message{Type: pb.MsgApp, From: 3, To: 1, Term: 2}); err != nil {
 		t.Fatal(err)
 	}
 	if r := n.Ready(); r.HardState != (pb.HardState{Term: 2}) {
@@ -349,5 +349,102 @@ func TestSingleNodeBecomesLeader(t *testing.T) {
 	}
 	if st := n.Status(); st.State != StateLeader || st.Lead != 1 || st.Term != 1 {
 		t.Fatalf("Status = %+v", st)
+	}
+}
+
+func vote(from, term, logTerm, index uint64) pb.Message {
+	return pb.Message{Type: pb.MsgVote, From: from, To: 1, Term: term, LogTerm: logTerm, Index: index}
+}
+
+func resp(to, term uint64, reject bool) pb.Message {
+	return pb.Message{Type: pb.MsgVoteResp, From: 1, To: to, Term: term, Reject: reject}
+}
+
+func step(t *testing.T, n Node, m pb.Message) Ready {
+	t.Helper()
+	if err := n.Step(m); err != nil {
+		t.Fatal(err)
+	}
+	return n.Ready()
+}
+
+func TestVoteGrantOncePerTerm(t *testing.T) {
+	n := mustNode(t, baseConfig())
+	r := step(t, n, vote(2, 1, 0, 0))
+	if r.HardState != (pb.HardState{Term: 1, Vote: 2}) || !reflect.DeepEqual(r.Messages, []pb.Message{resp(2, 1, false)}) {
+		t.Fatalf("grant Ready = %+v", r)
+	}
+	n.Advance(r)
+	r = step(t, n, vote(3, 1, 0, 0))
+	if !pb.IsEmptyHardState(r.HardState) || !reflect.DeepEqual(r.Messages, []pb.Message{resp(3, 1, true)}) {
+		t.Fatalf("second candidate Ready = %+v", r)
+	}
+}
+
+func TestVoteIdempotentSameCandidate(t *testing.T) {
+	n := mustNode(t, baseConfig())
+	n.Advance(step(t, n, vote(2, 1, 0, 0)))
+	r := step(t, n, vote(2, 1, 0, 0))
+	if !pb.IsEmptyHardState(r.HardState) || !reflect.DeepEqual(r.Messages, []pb.Message{resp(2, 1, false)}) {
+		t.Fatalf("duplicate vote Ready = %+v", r)
+	}
+}
+
+func TestVoteRejectsStaleLog(t *testing.T) {
+	cases := []struct {
+		name         string
+		logTerm, idx uint64
+		grant        bool
+	}{
+		{"candidate term lower", 1, 5, false},
+		{"same term index lower", 2, 1, false},
+		{"empty candidate log vs non-empty", 0, 0, false},
+		{"same term same index", 2, 2, true},
+		{"same term higher index", 2, 9, true},
+		{"higher term lower index", 3, 1, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := baseConfig()
+			c.HardState = pb.HardState{Term: 2}
+			c.Entries = []Entry{{Term: 1, Index: 1}, {Term: 2, Index: 2}}
+			n := mustNode(t, c)
+			r := step(t, n, vote(2, 3, tc.logTerm, tc.idx))
+			if len(r.Messages) != 1 || r.Messages[0].Reject == tc.grant {
+				t.Fatalf("Ready = %+v, grant want %v", r, tc.grant)
+			}
+			if got := r.HardState.Vote != 0; got != tc.grant {
+				t.Fatalf("vote recorded = %v, want %v", got, tc.grant)
+			}
+		})
+	}
+	// boş-boş: kabul
+	n := mustNode(t, baseConfig())
+	if r := step(t, n, vote(2, 1, 0, 0)); r.Messages[0].Reject {
+		t.Fatalf("empty vs empty must grant: %+v", r)
+	}
+}
+
+func TestGrantResetsTimer(t *testing.T) {
+	n := mustNode(t, baseConfig()) // zaman aşımı 10 tık
+	tickN(n, 9)
+	step(t, n, vote(2, 1, 0, 0))
+	tickN(n, 9)
+	if st := n.Status(); st.State != StateFollower {
+		t.Fatalf("timer not reset by grant: %+v", st)
+	}
+	n.Tick()
+	if st := n.Status(); st.State != StateCandidate {
+		t.Fatalf("want candidate: %+v", st)
+	}
+}
+
+func TestLowerTermVoteRejectedWithOwnTerm(t *testing.T) {
+	c := baseConfig()
+	c.HardState = pb.HardState{Term: 4, Vote: 3}
+	n := mustNode(t, c)
+	r := step(t, n, vote(2, 3, 0, 0))
+	if !pb.IsEmptyHardState(r.HardState) || !reflect.DeepEqual(r.Messages, []pb.Message{resp(2, 4, true)}) {
+		t.Fatalf("Ready = %+v", r)
 	}
 }
