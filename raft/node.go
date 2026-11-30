@@ -112,6 +112,7 @@ func NewNode(c Config) (Node, error) {
 	}
 	nd := &node{
 		log:           append([]Entry(nil), c.Entries...),
+		stabled:       uint64(len(c.Entries)),
 		id:            c.ID,
 		peers:         peers,
 		hs:            c.HardState,

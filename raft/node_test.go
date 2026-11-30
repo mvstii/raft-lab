@@ -194,13 +194,21 @@ func TestProposeNoLeader(t *testing.T) {
 	}
 }
 
-func TestRestoreDoesNotReemit(t *testing.T) {
+func TestRestoreReplaysCommitted(t *testing.T) {
 	c := baseConfig()
 	c.HardState = pb.HardState{Term: 2, Vote: 3, Commit: 1}
 	c.Entries = []Entry{{Term: 1, Index: 1, Data: []byte("a")}, {Term: 2, Index: 2}}
 	n := mustNode(t, c)
+	r := n.Ready()
+	if !pb.IsEmptyHardState(r.HardState) || len(r.Entries) != 0 || len(r.Messages) != 0 {
+		t.Fatalf("restored node re-emitted persisted state: %+v", r)
+	}
+	if !reflect.DeepEqual(r.Committed, c.Entries[:1]) {
+		t.Fatalf("Committed = %+v, want entry 1 replayed (K11)", r.Committed)
+	}
+	n.Advance(r)
 	if r := n.Ready(); !r.IsEmpty() {
-		t.Fatalf("restored node emitted: %+v", r)
+		t.Fatalf("replay repeated: %+v", r)
 	}
 }
 

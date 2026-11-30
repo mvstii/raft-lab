@@ -10,9 +10,9 @@ type node struct {
 	hs                                pb.HardState
 	prevHS                            pb.HardState // son Advance edilen (diskte olduğu bilinen)
 	msgs                              []pb.Message
-	log                               []Entry // geri yüklenen kalıcı log (H3te büyür)
-	unstable                          []Entry
-	committed                         []Entry
+	log                               []Entry // tek log: log[i-1].Index == i
+	stabled                           uint64  // diske yazıldığı bilinen ilk stabled girdi
+	applied                           uint64  // Ready ile uygulanmak üzere verilip onaylanan
 	electionTick, heartbeatTick       int
 	electionElapsed, heartbeatElapsed int
 	timeout                           int    // bu turun rastgele seçim zaman aşımı (tık)
@@ -71,27 +71,36 @@ func (n *node) Ready() Ready {
 	if n.hs != n.prevHS {
 		r.HardState = n.hs
 	}
-	r.Entries = cloneEntries(n.unstable)
+	r.Entries = cloneEntries(n.log[n.stabled:])
 	if len(n.msgs) > 0 {
 		r.Messages = append([]pb.Message(nil), n.msgs...)
 	}
-	r.Committed = cloneEntries(n.committed)
+	r.Committed = cloneEntries(n.log[n.applied:n.hs.Commit])
 	return r
 }
 
 // Advance tam bir Ready→Advance çiftini onaylar; r'deki kadar ön eki siler.
-// Eski/çift/fazla Ready panic eder.
+// Eski/çift/fazla Ready panic eder. Girdiler yalnız hâlâ aynı (index, term) ise
+// stabled'a sayılır (arada kesilip değiştirilmişse değil, K10).
 func (n *node) Advance(r Ready) {
 	if r.gen != n.advGen || r.Snapshot != nil || len(r.Messages) > len(n.msgs) ||
-		len(r.Entries) > len(n.unstable) || len(r.Committed) > len(n.committed) {
+		uint64(len(r.Committed)) > n.hs.Commit-n.applied {
 		panic("raft: Advance with stale Ready")
 	}
 	if !pb.IsEmptyHardState(r.HardState) {
 		n.prevHS = r.HardState
 	}
 	n.msgs = n.msgs[len(r.Messages):]
-	n.unstable = n.unstable[len(r.Entries):]
-	n.committed = n.committed[len(r.Committed):]
+	for _, e := range r.Entries {
+		if e.Index != n.stabled+1 || n.term(e.Index) != e.Term {
+			if e.Index <= n.stabled {
+				continue
+			}
+			break
+		}
+		n.stabled++
+	}
+	n.applied += uint64(len(r.Committed))
 	n.advGen++
 }
 

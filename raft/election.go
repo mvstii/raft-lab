@@ -69,11 +69,8 @@ func (n *node) becomeLeader() {
 
 // lastLog son log girdisinin term ve indeksini döner (boş log: 0, 0).
 func (n *node) lastLog() (term, index uint64) {
-	if len(n.log) == 0 {
-		return 0, 0
-	}
-	e := n.log[len(n.log)-1]
-	return e.Term, e.Index
+	index = n.lastIndex()
+	return n.term(index), index
 }
 
 // handleVote §5.2 + §5.4.1 (K2). m.Term == n.hs.Term varsayılır.
