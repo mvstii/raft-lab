@@ -378,6 +378,18 @@ func TestConfigValidate(t *testing.T) {
 		{"crash mean negative", func(c *Config) { c.Faults.CrashMeanMs = -1 }, false},
 		{"maxdown negative", func(c *Config) { c.Faults.MaxDown = -1 }, false},
 		{"maxdown == nodes", func(c *Config) { c.Faults.MaxDown = 3 }, false},
+		{"drop permille 1001", func(c *Config) { c.Faults.DropPermille = 1001 }, false},
+		{"drop permille negative", func(c *Config) { c.Faults.DropPermille = -1 }, false},
+		{"dup permille 1001", func(c *Config) { c.Faults.DupPermille = 1001 }, false},
+		{"spike permille 1001", func(c *Config) { c.Net.SpikePermille = 1001; c.Net.SpikeMaxMs = 200 }, false},
+		{"spike max below delay max", func(c *Config) { c.Net.SpikePermille = 10; c.Net.SpikeMaxMs = 5 }, false},
+		{"spike ok", func(c *Config) { c.Net.SpikePermille = 10; c.Net.SpikeMaxMs = 200 }, true},
+		{"part min > max", func(c *Config) { c.Faults.PartitionMeanMs = 100; c.Faults.PartMinMs = 20; c.Faults.PartMaxMs = 10 }, false},
+		{"part min 0", func(c *Config) { c.Faults.PartitionMeanMs = 100; c.Faults.PartMinMs = 0; c.Faults.PartMaxMs = 10 }, false},
+		{"part mean negative", func(c *Config) { c.Faults.PartitionMeanMs = -1 }, false},
+		{"until negative", func(c *Config) { c.Faults.UntilMs = -1 }, false},
+		{"until > duration", func(c *Config) { c.Faults.UntilMs = c.DurationMs + 1 }, false},
+		{"until == duration", func(c *Config) { c.Faults.UntilMs = c.DurationMs }, true},
 		{"single node", func(c *Config) { c.Nodes = 1; c.Faults.MaxDown = 0 }, true},
 	}
 	for _, tc := range cases {

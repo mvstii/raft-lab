@@ -16,6 +16,9 @@ const (
 // NetConfig ağ gecikmesi aralığı (ms, uçlar dahil).
 type NetConfig struct {
 	MinDelayMs, MaxDelayMs int64
+	// SpikePermille: gecikmenin [MaxDelayMs, SpikeMaxMs] aralığına sıçrama olasılığı (‰).
+	SpikePermille int64
+	SpikeMaxMs    int64
 }
 
 // Faults düğüm çökme takvimi. CrashMeanMs=0 → kapalı. H2'de alan eklenerek genişler.
@@ -24,6 +27,13 @@ type Faults struct {
 	DownMinMs   int64 // kapalı kalma süresi aralığı
 	DownMaxMs   int64
 	MaxDown     int // aynı anda en çok kaç düğüm kapalı
+
+	PartitionMeanMs int64 // iki bölünme arası [1, 2*mean] ms; 0 → kapalı
+	PartMinMs       int64 // bölünme süresi aralığı
+	PartMaxMs       int64
+	DropPermille    int64 // mesaj düşürme olasılığı (‰)
+	DupPermille     int64 // mesaj kopyalama olasılığı (‰)
+	UntilMs         int64 // >0: bu andan sonra yeni hata yok, bölünme biter (0 → hiç durma)
 }
 
 // Config simülasyon yapılandırması.
@@ -62,6 +72,18 @@ func (c Config) Validate() error {
 		return errors.New("sim: CrashMeanMs must be in [0,86400000]")
 	case c.Faults.DownMinMs < 0 || c.Faults.DownMinMs > c.Faults.DownMaxMs || c.Faults.DownMaxMs > maxDurationMs:
 		return errors.New("sim: need 0 <= DownMinMs <= DownMaxMs <= 86400000")
+	case c.Net.SpikePermille < 0 || c.Net.SpikePermille > 1000:
+		return errors.New("sim: SpikePermille must be in [0,1000]")
+	case c.Net.SpikePermille > 0 && (c.Net.SpikeMaxMs < c.Net.MaxDelayMs || c.Net.SpikeMaxMs > maxDelayMs):
+		return errors.New("sim: need MaxDelayMs <= SpikeMaxMs <= 60000 when SpikePermille > 0")
+	case c.Faults.DropPermille < 0 || c.Faults.DropPermille > 1000 || c.Faults.DupPermille < 0 || c.Faults.DupPermille > 1000:
+		return errors.New("sim: Drop/DupPermille must be in [0,1000]")
+	case c.Faults.PartitionMeanMs < 0 || c.Faults.PartitionMeanMs > maxDurationMs:
+		return errors.New("sim: PartitionMeanMs must be in [0,86400000]")
+	case c.Faults.PartitionMeanMs > 0 && (c.Faults.PartMinMs < 1 || c.Faults.PartMinMs > c.Faults.PartMaxMs || c.Faults.PartMaxMs > maxDurationMs):
+		return errors.New("sim: need 1 <= PartMinMs <= PartMaxMs <= 86400000 when PartitionMeanMs > 0")
+	case c.Faults.UntilMs < 0 || c.Faults.UntilMs > c.DurationMs:
+		return errors.New("sim: UntilMs must be in [0,DurationMs]")
 	case c.Faults.MaxDown < 0 || c.Faults.MaxDown >= c.Nodes:
 		return errors.New("sim: MaxDown must be in [0,Nodes)")
 	}

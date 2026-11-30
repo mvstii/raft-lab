@@ -52,6 +52,10 @@ type Sim struct {
 	q        eventQueue
 	faultRng *rand.Rand
 	netRng   *rand.Rand
+	partRng  *rand.Rand
+	lossRng  *rand.Rand
+	spikeRng *rand.Rand
+	part     []bool // aktif bölünmede azınlık tarafı (indeks id-1); nil → yok
 	peers    []uint64
 	nodes    []raft.Node // ölü düğüm nil
 	disks    []memDisk
@@ -76,6 +80,9 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 		tw:       NewTraceWriter(trace),
 		faultRng: rand.New(rand.NewPCG(cfg.Seed, faultStream)),
 		netRng:   rand.New(rand.NewPCG(cfg.Seed, netStream)),
+		partRng:  newStream(cfg.Seed, partStream),
+		lossRng:  newStream(cfg.Seed, lossStream),
+		spikeRng: newStream(cfg.Seed, spikeStream),
 		nodes:    make([]raft.Node, cfg.Nodes),
 		disks:    make([]memDisk, cfg.Nodes),
 		ticks:    make([]uint64, cfg.Nodes),
@@ -100,6 +107,9 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 	s.push(event{at: tickMs, kind: evTick})
 	if cfg.Faults.CrashMeanMs > 0 && cfg.Faults.MaxDown > 0 {
 		s.push(event{at: s.nextCrashDelay(), kind: evCrash})
+	}
+	if s.partitionEnabled() {
+		s.push(event{at: s.nextPartitionAt(), kind: evPartition})
 	}
 	return s, s.err
 }
@@ -259,6 +269,10 @@ func (s *Sim) handle(e event) error {
 		return s.deliver(e.msg)
 	case evCrash:
 		return s.crash()
+	case evPartition:
+		s.startPartition()
+	case evHeal:
+		s.heal()
 	case evRevive:
 		if s.nodes[e.node-1] != nil || s.gen[e.node-1] != e.gen {
 			return nil // elle diriltildi ya da arada yeniden öldürüldü (başka ölümün olayı)
@@ -271,6 +285,10 @@ func (s *Sim) handle(e event) error {
 func (s *Sim) deliver(m pb.Message) error {
 	if m.To == 0 || m.To > uint64(s.cfg.Nodes) || m.To == m.From {
 		s.emit(Event{Node: m.To, Kind: KindDrop, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "bad_to"})
+		return nil
+	}
+	if s.partitioned(m.From, m.To) {
+		s.emit(Event{Node: m.To, Kind: KindDrop, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "partition"})
 		return nil
 	}
 	n := s.nodes[m.To-1]
@@ -312,7 +330,7 @@ func (s *Sim) drain(id uint64) error {
 		}
 		for _, m := range r.Messages {
 			s.emit(Event{Node: id, Kind: KindSend, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: m.Index, Commit: m.Commit})
-			s.push(event{at: s.now + s.randRange(s.netRng, s.cfg.Net.MinDelayMs, s.cfg.Net.MaxDelayMs), kind: evDeliver, node: m.To, msg: m})
+			s.route(m)
 		}
 		for _, e := range r.Committed {
 			s.emit(Event{Node: id, Kind: KindApply, Term: e.Term, Index: e.Index})
@@ -322,6 +340,9 @@ func (s *Sim) drain(id uint64) error {
 }
 
 func (s *Sim) crash() error {
+	if !s.faultsActive() {
+		return nil // UntilMs sonrası yeni çökme ve yeniden planlama yok
+	}
 	var live []uint64
 	for _, id := range s.peers {
 		if s.nodes[id-1] != nil {
