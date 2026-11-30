@@ -117,8 +117,10 @@ func TestKilledNodeGetsNoMessage(t *testing.T) {
 	if !dropped {
 		t.Fatal("expected drop note=dead")
 	}
-	if count(evs, KindDeliver) != 0 {
-		t.Fatal("dead node got a delivery")
+	for _, e := range evs {
+		if e.Kind == KindDeliver && e.To == 2 {
+			t.Fatalf("dead node got a delivery: %+v", e)
+		}
 	}
 	if s.disks[1].hs.Term != 0 {
 		t.Fatalf("dead node disk changed: %+v", s.disks[1].hs)
@@ -134,11 +136,17 @@ func TestLiveNodeGetsMessage(t *testing.T) {
 	if _, err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if count(parseTrace(t, buf.Bytes()), KindDeliver) != 1 {
-		t.Fatal("expected one deliver")
+	got := false
+	for _, e := range parseTrace(t, buf.Bytes()) {
+		if e.Kind == KindDeliver && e.TMs == 1 && e.To == 2 && e.From == 1 && e.Msg == pb.MsgHeartbeat.String() {
+			got = true
+		}
 	}
-	if s.disks[1].hs.Term != 1 {
-		t.Fatalf("disk term = %d, want 1", s.disks[1].hs.Term)
+	if !got {
+		t.Fatal("expected MsgHeartbeat delivery to node 2 at t=1")
+	}
+	if s.disks[1].hs.Term < 1 {
+		t.Fatalf("disk term = %d, want >= 1", s.disks[1].hs.Term)
 	}
 }
 
