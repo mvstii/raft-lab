@@ -158,7 +158,7 @@ func (s *Sim) newIncarnation(id uint64) (raft.Node, error) {
 		HeartbeatTick: heartbeatTick,
 		HardState:     d.hs,
 		Entries:       d.entries,
-		Rand:          rand.New(rand.NewPCG(s.cfg.Seed, raftStream+id<<16+s.gen[id-1])),
+		Rand:          rand.New(rand.NewPCG(s.cfg.Seed, raftStream+id<<32+s.gen[id-1])),
 	})
 }
 
