@@ -58,6 +58,7 @@ type Sim struct {
 	gen      []uint64      // düğüm başına ölüm nesli (her kill artırır)
 	ticks    []uint64      // tüm enkarnasyonlar toplamı
 	last     []raft.Status // observe: düğümün son gözlenen durumu
+	inv      *invariants
 	closed   bool
 	err      error // ilk iz yazım hatası
 }
@@ -80,6 +81,7 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 		ticks:    make([]uint64, cfg.Nodes),
 		gen:      make([]uint64, cfg.Nodes),
 		last:     make([]raft.Status, cfg.Nodes),
+		inv:      newInvariants(cfg.Nodes),
 	}
 	for id := uint64(1); id <= uint64(cfg.Nodes); id++ {
 		s.peers = append(s.peers, id)
@@ -109,6 +111,7 @@ func Run(cfg Config, trace io.Writer) (Result, error) {
 		return Result{}, err
 	}
 	if err := s.RunUntil(cfg.DurationMs); err != nil {
+		_, _ = s.Close() // ihlal izi diske yazılabilsin
 		return Result{}, err
 	}
 	return s.Close()
@@ -244,6 +247,9 @@ func (s *Sim) handle(e event) error {
 			}
 			s.ticks[id-1]++
 			n.Tick()
+			if err := s.observe(id); err != nil {
+				return err
+			}
 			if err := s.drain(id); err != nil {
 				return err
 			}
@@ -351,5 +357,9 @@ func (s *Sim) observe(id uint64) error {
 	s.last[id-1] = st
 	s.emit(Event{Node: id, Kind: KindState, Term: st.Term, Vote: st.Vote,
 		Note: "role=" + st.State.String() + " lead=" + strconv.FormatUint(st.Lead, 10)})
+	if name, detail := s.inv.check(id, st); name != "" {
+		s.emit(Event{Node: id, Kind: KindViolation, Term: st.Term, Note: name + ": " + detail})
+		return &InvariantError{Name: name, TMs: s.now, Detail: detail}
+	}
 	return nil
 }
