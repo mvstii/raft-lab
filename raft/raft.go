@@ -10,6 +10,7 @@ type node struct {
 	hs                                pb.HardState
 	prevHS                            pb.HardState // son Advance edilen (diskte olduğu bilinen)
 	msgs                              []pb.Message
+	log                               []Entry // geri yüklenen kalıcı log (H3te büyür)
 	unstable                          []Entry
 	committed                         []Entry
 	electionTick, heartbeatTick       int

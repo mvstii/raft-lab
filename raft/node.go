@@ -111,6 +111,7 @@ func NewNode(c Config) (Node, error) {
 		return nil, errors.New("raft: config: Commit beyond last entry")
 	}
 	nd := &node{
+		log:           append([]Entry(nil), c.Entries...),
 		id:            c.ID,
 		peers:         peers,
 		hs:            c.HardState,

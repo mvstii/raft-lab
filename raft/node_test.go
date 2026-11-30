@@ -309,3 +309,45 @@ func TestElectionTimeoutRange(t *testing.T) {
 		}
 	}
 }
+
+func tickN(n Node, k int) {
+	for i := 0; i < k; i++ {
+		n.Tick()
+	}
+}
+
+func TestCampaignReadyHasVoteAndMessages(t *testing.T) {
+	c := baseConfig()
+	c.HardState = pb.HardState{Term: 2, Vote: 0}
+	c.Entries = []Entry{{Term: 1, Index: 1}, {Term: 2, Index: 2}}
+	n := mustNode(t, c)
+	tickN(n, 10)
+	r := n.Ready()
+	if r.HardState != (pb.HardState{Term: 3, Vote: 1}) {
+		t.Fatalf("HardState = %+v", r.HardState)
+	}
+	want := []pb.Message{
+		{Type: pb.MsgVote, From: 1, To: 2, Term: 3, LogTerm: 2, Index: 2},
+		{Type: pb.MsgVote, From: 1, To: 3, Term: 3, LogTerm: 2, Index: 2},
+	}
+	if !reflect.DeepEqual(r.Messages, want) {
+		t.Fatalf("Messages = %+v", r.Messages)
+	}
+	if st := n.Status(); st.State != StateCandidate || st.Vote != 1 {
+		t.Fatalf("Status = %+v", st)
+	}
+}
+
+func TestSingleNodeBecomesLeader(t *testing.T) {
+	c := baseConfig()
+	c.Peers = []uint64{1}
+	n := mustNode(t, c)
+	tickN(n, 10)
+	r := n.Ready()
+	if r.HardState != (pb.HardState{Term: 1, Vote: 1}) || len(r.Messages) != 0 {
+		t.Fatalf("Ready = %+v", r)
+	}
+	if st := n.Status(); st.State != StateLeader || st.Lead != 1 || st.Term != 1 {
+		t.Fatalf("Status = %+v", st)
+	}
+}

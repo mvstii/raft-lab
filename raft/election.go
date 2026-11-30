@@ -1,5 +1,7 @@
 package raft
 
+import pb "github.com/mvstii/raft-lab/raft/raftpb"
+
 // Seçim mantığı (Raft §5.2). Çekirdek I/O'suzdur; rastgelelik Config.Rand'dan gelir.
 
 // resetElectionTimer sayacı sıfırlar ve zaman aşımını [ET, 2ET-1] tıkta yeniden çeker.
@@ -27,14 +29,41 @@ func (n *node) becomeFollower(term, lead uint64) {
 	n.resetElectionTimer()
 }
 
-// campaign aday olur ve oy ister.
+// campaign aday olur ve oy ister; tek düğümde anında lider olur.
 func (n *node) campaign() {
 	n.becomeCandidate()
+	if len(n.peers) == 1 {
+		n.becomeLeader()
+		return
+	}
+	lt, li := n.lastLog()
+	for _, p := range n.peers {
+		if p == n.id {
+			continue
+		}
+		n.msgs = append(n.msgs, pb.Message{Type: pb.MsgVote, From: n.id, To: p, Term: n.hs.Term, LogTerm: lt, Index: li})
+	}
 }
 
 func (n *node) becomeCandidate() {
 	n.state = StateCandidate
 	n.hs.Term++
+	n.hs.Vote = n.id
 	n.lead = 0
 	n.resetElectionTimer()
+}
+
+func (n *node) becomeLeader() {
+	n.state = StateLeader
+	n.lead = n.id
+	n.heartbeatElapsed = 0
+}
+
+// lastLog son log girdisinin term ve indeksini döner (boş log: 0, 0).
+func (n *node) lastLog() (term, index uint64) {
+	if len(n.log) == 0 {
+		return 0, 0
+	}
+	e := n.log[len(n.log)-1]
+	return e.Term, e.Index
 }
