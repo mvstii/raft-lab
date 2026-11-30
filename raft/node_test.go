@@ -181,7 +181,7 @@ func TestTickBelowTimeoutNoReady(t *testing.T) {
 	}
 }
 
-func TestProposeNoLeader(t *testing.T) {
+func TestProposeNotLeader(t *testing.T) {
 	n := mustNode(t, baseConfig())
 	for _, cmd := range [][]byte{nil, []byte("x")} {
 		i, term, ok := n.Propose(cmd)
@@ -352,7 +352,9 @@ func TestSingleNodeBecomesLeader(t *testing.T) {
 	n := mustNode(t, c)
 	tickN(n, 10)
 	r := n.Ready()
-	if r.HardState != (pb.HardState{Term: 1, Vote: 1}) || len(r.Messages) != 0 {
+	// K7: lider no-op ekler; tek düğümde hemen commit olur (Commit 1).
+	if r.HardState != (pb.HardState{Term: 1, Vote: 1, Commit: 1}) || len(r.Messages) != 0 ||
+		len(r.Entries) != 1 || len(r.Committed) != 1 {
 		t.Fatalf("Ready = %+v", r)
 	}
 	if st := n.Status(); st.State != StateLeader || st.Lead != 1 || st.Term != 1 {

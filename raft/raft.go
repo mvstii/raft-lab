@@ -20,7 +20,8 @@ type node struct {
 	state                             StateType
 	lead                              uint64
 	rand                              Rand
-	votes                             []int8 // peer indeksli: 0 yok, 1 kabul, -1 red
+	votes                             []int8   // peer indeksli: 0 yok, 1 kabul, -1 red
+	next, match                       []uint64 // lider: peer indeksli ilerleme (K8)
 }
 
 func (n *node) Step(m pb.Message) error {
@@ -62,8 +63,6 @@ func (n *node) Tick() {
 	}
 	n.tickElection()
 }
-
-func (n *node) Propose(cmd []byte) (index, term uint64, ok bool) { return 0, 0, false }
 
 // Ready yan etkisizdir: Advance'e kadar aynı içeriği (artı yeni gelenleri) verir.
 func (n *node) Ready() Ready {

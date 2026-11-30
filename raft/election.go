@@ -59,14 +59,6 @@ func (n *node) becomeCandidate() {
 	n.resetElectionTimer()
 }
 
-func (n *node) becomeLeader() {
-	n.state = StateLeader
-	n.lead = n.id
-	n.heartbeatElapsed = 0
-	n.votes = nil
-	n.bcastHeartbeat()
-}
-
 // lastLog son log girdisinin term ve indeksini döner (boş log: 0, 0).
 func (n *node) lastLog() (term, index uint64) {
 	index = n.lastIndex()
