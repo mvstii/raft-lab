@@ -27,7 +27,7 @@ func TestPartitionDropsCrossTraffic(t *testing.T) {
 	}
 	evs := parseTrace(t, buf.Bytes())
 	var side map[uint64]bool // test içi; yalnız arama, yineleme yok
-	cross, drops, parts, heals := 0, 0, 0, 0
+	drops, parts, heals := 0, 0, 0
 	for _, e := range evs {
 		switch e.Kind {
 		case KindPartition:
@@ -64,7 +64,6 @@ func TestPartitionDropsCrossTraffic(t *testing.T) {
 			}
 		}
 	}
-	_ = cross
 	if parts < 2 || heals < 1 || drops == 0 {
 		t.Fatalf("partitions=%d heals=%d drops=%d", parts, heals, drops)
 	}
