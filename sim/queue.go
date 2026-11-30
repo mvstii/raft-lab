@@ -9,6 +9,8 @@ const (
 	evDeliver
 	evCrash
 	evRevive
+	evPartition
+	evHeal
 )
 
 // event simülatör olay kuyruğunun öğesi. Sıra: at, sonra seq (artan) → tamamen belirli.

@@ -28,6 +28,7 @@ type Node interface {
 	Propose(cmd []byte) (index, term uint64, ok bool) // lider değilse ok=false
 	Ready() Ready                                     // dışarı çıkacak her şey
 	Advance(Ready)                                    // "bunları işledim" onayı
+	Status() Status                                   // gözlem: yan etkisiz
 }
 
 // Ready dışarı çıkacak işleri taşır. Sürücü sırası: HardState+Entries diske,
@@ -38,6 +39,8 @@ type Ready struct {
 	Messages  []pb.Message // diskten SONRA gönderilecekler
 	Committed []Entry      // KV'ye uygulanacaklar
 	Snapshot  *Snapshot
+
+	gen uint64 // dışa kapalı: hangi Ready→Advance neslinden (K4)
 }
 
 // IsEmpty r'de işlenecek hiçbir şey yoksa true döner.
@@ -54,6 +57,7 @@ type Config struct {
 	ElectionTick, HeartbeatTick int
 	HardState                   HardState
 	Entries                     []Entry
+	Rand                        Rand // seçim zaman aşımı rastgeleliği; nil olamaz
 }
 
 // NewNode yapılandırmayı doğrular ve düğümü kurar. Peers kopyalanıp sıralanır.
@@ -81,6 +85,9 @@ func NewNode(c Config) (Node, error) {
 	if !self {
 		return nil, errors.New("raft: config: ID must be in Peers")
 	}
+	if c.Rand == nil {
+		return nil, errors.New("raft: config: Rand must not be nil")
+	}
 	if c.HeartbeatTick <= 0 || c.ElectionTick <= c.HeartbeatTick {
 		return nil, errors.New("raft: config: need HeartbeatTick > 0 and ElectionTick > HeartbeatTick")
 	}
@@ -103,12 +110,19 @@ func NewNode(c Config) (Node, error) {
 	if c.HardState.Commit > uint64(len(c.Entries)) {
 		return nil, errors.New("raft: config: Commit beyond last entry")
 	}
-	return &node{
-		id:     c.ID,
-		peers:  peers,
-		hs:     c.HardState,
-		prevHS: c.HardState,
-	}, nil
+	nd := &node{
+		log:           append([]Entry(nil), c.Entries...),
+		id:            c.ID,
+		peers:         peers,
+		hs:            c.HardState,
+		prevHS:        c.HardState,
+		advGen:        1,
+		rand:          c.Rand,
+		electionTick:  c.ElectionTick,
+		heartbeatTick: c.HeartbeatTick,
+	}
+	nd.resetElectionTimer()
+	return nd, nil
 }
 
 func hasPeer(sorted []uint64, id uint64) bool {

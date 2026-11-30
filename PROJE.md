@@ -22,8 +22,8 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 | Adım | İçerik | Etiket | Durum |
 |---|---|---|---|
 | 0 | İlk 3 gün: okuma, repo, kurulum, kararlar | — | ✅ (okuma hariç) |
-| H1 | İskelet, Node arayüzü, simülatör, JSONL iz | — | 🔄 PR açık (`feat/hafta1-iskelet`) |
-| H2 | Lider seçimi (3A), hata menüsü | v0.1-secim | ☐ |
+| H1 | İskelet, Node arayüzü, simülatör, JSONL iz | — | ✅ PR #1, #2 birleşti |
+| H2 | Lider seçimi (3A), hata menüsü | v0.1-secim | 🔄 kod bitti, `feat/hafta2-secim` (PR/etiket bekliyor) |
 | H3 | Log çoğaltma (3B), Şekil 8 testi | v0.2-kayit | ☐ |
 | H4 | Kalıcılık (3C, bbolt) + iz görüntüleyici | — | ☐ |
 | H5 | Snapshot (3D), 5 bug bayrağı, gecelik 10k | — | ☐ |
@@ -41,6 +41,7 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 | Ağ katmanı | 5. hafta | gRPC | — |
 | Uzatma sırası | 7. hafta | ReadIndex → Pre-Vote | — |
 | Efor modu (Aegis) | 2026-11-30 | — | `auto` |
+| Düğüm sözleşmesi (H2) | 2026-12-01 | — | `Status() Status` ve zorunlu `Config.Rand` eklendi (K1/K3); testler önce yazıldı |
 | Kodlama modeli | 2026-11-30 | — | Kod üretimi `@implementer-sonnet` ile; ana model planlar/denetler |
 
 ## Plandaki tutarsızlıklar (bilinçli seçimler)
@@ -52,3 +53,4 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 - 2026-11-30: Plan incelendi, adım sayfası yayımlandı, `SPEC.md` = 1. hafta hedefleri. Henüz Go kodu yok. Sıradaki: Adım 0 kararları + `go.mod`.
 - 2026-11-30 (2): H1 kodu `feat/hafta1-iskelet` dalında (implementer-sonnet → reviewer-guard → düzeltmeler). Testler, -seeds=200, -race yeşil; altın hash seed 1 = `b65a38cb…` (sim `TestGoldenHashSeed1`). Açık: R3 Advance çift çağrı denetimi → H2; Linux CI'da altın hash teyidi. `aegis-test-runner` izin listesine `go gofmt` eklendi (yeni oturumda geçerli). Sıradaki: PR'ı CI yeşilse birleştir, H2 (3A lider seçimi) SPEC'ini yaz.
 - 2026-11-30 (3): PR #1 (H1, CI yeşil) ve PR #2 (README, #1 üstüne yığılı) kullanıcı incelemesinde. #1 birleşince #2 tabanı main yapılır. Kullanıcıda: PR okuma, README "Hafta 1" 3 cümle, §5/§5.2 okuması. Sonraki oturum: "2. haftaya başla" → H2 SPEC (architect-planner high).
+- 2026-12-01: H2 adım 1-14 tamam (`feat/hafta2-secim`). Chaos 1000 tohum: 0 ihlal; ilk lider ort/p50/p99 = 129/123/252 ms; failover 154/140/310 ms (RNG id<<32 sonrası). Açık: PR, Linux CI/-race, README "Hafta 2" (p50/p99 + grafik), etiket `v0.1-secim`.

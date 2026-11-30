@@ -117,8 +117,10 @@ func TestKilledNodeGetsNoMessage(t *testing.T) {
 	if !dropped {
 		t.Fatal("expected drop note=dead")
 	}
-	if count(evs, KindDeliver) != 0 {
-		t.Fatal("dead node got a delivery")
+	for _, e := range evs {
+		if e.Kind == KindDeliver && e.To == 2 {
+			t.Fatalf("dead node got a delivery: %+v", e)
+		}
 	}
 	if s.disks[1].hs.Term != 0 {
 		t.Fatalf("dead node disk changed: %+v", s.disks[1].hs)
@@ -134,11 +136,17 @@ func TestLiveNodeGetsMessage(t *testing.T) {
 	if _, err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if count(parseTrace(t, buf.Bytes()), KindDeliver) != 1 {
-		t.Fatal("expected one deliver")
+	got := false
+	for _, e := range parseTrace(t, buf.Bytes()) {
+		if e.Kind == KindDeliver && e.TMs == 1 && e.To == 2 && e.From == 1 && e.Msg == pb.MsgHeartbeat.String() {
+			got = true
+		}
 	}
-	if s.disks[1].hs.Term != 1 {
-		t.Fatalf("disk term = %d, want 1", s.disks[1].hs.Term)
+	if !got {
+		t.Fatal("expected MsgHeartbeat delivery to node 2 at t=1")
+	}
+	if s.disks[1].hs.Term < 1 {
+		t.Fatalf("disk term = %d, want >= 1", s.disks[1].hs.Term)
 	}
 }
 
@@ -306,7 +314,10 @@ func (f *fakeNode) Step(m pb.Message) error {
 	}
 	return nil
 }
-func (f *fakeNode) Tick()                                        {}
+func (f *fakeNode) Tick() {}
+func (f *fakeNode) Status() raft.Status {
+	return raft.Status{ID: f.id, Term: f.hs.Term, Vote: f.hs.Vote}
+}
 func (f *fakeNode) Propose([]byte) (index, term uint64, ok bool) { return 0, 0, false }
 func (f *fakeNode) Advance(r raft.Ready) {
 	if !pb.IsEmptyHardState(r.HardState) {
@@ -375,6 +386,18 @@ func TestConfigValidate(t *testing.T) {
 		{"crash mean negative", func(c *Config) { c.Faults.CrashMeanMs = -1 }, false},
 		{"maxdown negative", func(c *Config) { c.Faults.MaxDown = -1 }, false},
 		{"maxdown == nodes", func(c *Config) { c.Faults.MaxDown = 3 }, false},
+		{"drop permille 1001", func(c *Config) { c.Faults.DropPermille = 1001 }, false},
+		{"drop permille negative", func(c *Config) { c.Faults.DropPermille = -1 }, false},
+		{"dup permille 1001", func(c *Config) { c.Faults.DupPermille = 1001 }, false},
+		{"spike permille 1001", func(c *Config) { c.Net.SpikePermille = 1001; c.Net.SpikeMaxMs = 200 }, false},
+		{"spike max below delay max", func(c *Config) { c.Net.SpikePermille = 10; c.Net.SpikeMaxMs = 5 }, false},
+		{"spike ok", func(c *Config) { c.Net.SpikePermille = 10; c.Net.SpikeMaxMs = 200 }, true},
+		{"part min > max", func(c *Config) { c.Faults.PartitionMeanMs = 100; c.Faults.PartMinMs = 20; c.Faults.PartMaxMs = 10 }, false},
+		{"part min 0", func(c *Config) { c.Faults.PartitionMeanMs = 100; c.Faults.PartMinMs = 0; c.Faults.PartMaxMs = 10 }, false},
+		{"part mean negative", func(c *Config) { c.Faults.PartitionMeanMs = -1 }, false},
+		{"until negative", func(c *Config) { c.Faults.UntilMs = -1 }, false},
+		{"until > duration", func(c *Config) { c.Faults.UntilMs = c.DurationMs + 1 }, false},
+		{"until == duration", func(c *Config) { c.Faults.UntilMs = c.DurationMs }, true},
 		{"single node", func(c *Config) { c.Nodes = 1; c.Faults.MaxDown = 0 }, true},
 	}
 	for _, tc := range cases {
@@ -411,12 +434,78 @@ func TestStaleReviveIgnoredAfterManualKillCycle(t *testing.T) {
 func TestGoldenHashSeed1(t *testing.T) {
 	// toolchain/platform kayması veya bilinçli iz formatı değişikliğinde güncellenir;
 	// güncelleme PR'da gerekçelendirilir. Linux CI'da geçmesi Windows ile eşitliği dolaylı kanıtlar.
-	const want = "b65a38cb98940a7b8e2a2936ba07160ca89ddf3c1327e7c81698e5867cf99082"
+	const want = "9d23032b60dc7125ae0f9711b8ce0508316fac1c8bc57b0d4d4d79919d67c1d7"
 	r, err := Run(DefaultConfig(1), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := hex.EncodeToString(r.Hash[:]); got != want {
 		t.Fatalf("seed 1 hash = %s, want %s", got, want)
+	}
+}
+
+func TestStateEventsEmitted(t *testing.T) {
+	var buf bytes.Buffer
+	if _, err := Run(noCrash(1), &buf); err != nil {
+		t.Fatal(err)
+	}
+	evs := parseTrace(t, buf.Bytes())
+	if count(evs, KindState) == 0 {
+		t.Fatal("no state events")
+	}
+	leader := false
+	for _, e := range evs {
+		if e.Kind == KindState && strings.HasPrefix(e.Note, "role=leader lead=") && e.Term > 0 {
+			leader = true
+		}
+	}
+	if !leader {
+		t.Fatal("no state event with role=leader")
+	}
+}
+
+func TestRestartKeepsVote(t *testing.T) {
+	const term = 7
+	s, _ := newTestSim(t, noCrash(1))
+	vreq := func(from uint64) pb.Message {
+		return pb.Message{Type: pb.MsgVote, From: from, To: 1, Term: term}
+	}
+	s.push(event{at: 1, kind: evDeliver, node: 1, msg: vreq(2)})
+	if err := s.RunUntil(1); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.nodes[0].Status(); st.Term != term || st.Vote != 2 {
+		t.Fatalf("before kill: %+v", st)
+	}
+	if err := s.Kill(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Revive(1); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.nodes[0].Status(); st.Term != term || st.Vote != 2 {
+		t.Fatalf("after revive: %+v, want term %d vote 2", st, term)
+	}
+	s.push(event{at: 2, kind: evDeliver, node: 1, msg: vreq(3)})
+	if err := s.RunUntil(2); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.nodes[0].Status(); st.Term != term || st.Vote != 2 {
+		t.Fatalf("after rival vote request: %+v", st)
+	}
+	rejected := false
+	for _, e := range s.q {
+		if e.kind == evDeliver && e.msg.Type == pb.MsgVoteResp && e.msg.To == 3 {
+			if !e.msg.Reject || e.msg.Term != term {
+				t.Fatalf("rival must be rejected at term %d: %+v", term, e.msg)
+			}
+			rejected = true
+		}
+	}
+	if !rejected {
+		t.Fatal("no vote response to rival found in queue")
+	}
+	if s.disks[0].hs.Vote != 2 || s.disks[0].hs.Term != term {
+		t.Fatalf("disk hs = %+v", s.disks[0].hs)
 	}
 }

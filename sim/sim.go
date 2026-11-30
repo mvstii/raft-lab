@@ -20,12 +20,14 @@ const (
 	maxDrainLoops = 64
 	faultStream   = 0x6661756c74 // "fault"
 	netStream     = 0x6e6574     // "net"
+	raftStream    = 0x72616674   // "raft"
 )
 
 // Result bir koşunun özeti. Events iz satırı sayısıdır.
 type Result struct {
-	Events uint64
-	Hash   [32]byte
+	Events   uint64
+	Hash     [32]byte
+	LeaderMs int64 // ilk liderin görüldüğü an (ms); -1: hiç
 }
 
 // Short hash'in ilk 6 hex hanesi.
@@ -51,11 +53,18 @@ type Sim struct {
 	q        eventQueue
 	faultRng *rand.Rand
 	netRng   *rand.Rand
+	partRng  *rand.Rand
+	lossRng  *rand.Rand
+	spikeRng *rand.Rand
+	part     []bool // aktif bölünmede azınlık tarafı (indeks id-1); nil → yok
 	peers    []uint64
 	nodes    []raft.Node // ölü düğüm nil
 	disks    []memDisk
-	gen      []uint64 // düğüm başına ölüm nesli (her kill artırır)
-	ticks    []uint64 // tüm enkarnasyonlar toplamı
+	gen      []uint64      // düğüm başına ölüm nesli (her kill artırır)
+	ticks    []uint64      // tüm enkarnasyonlar toplamı
+	last     []raft.Status // observe: düğümün son gözlenen durumu
+	inv      *invariants
+	leaderMs int64 // ilk lider anı; -1: yok
 	closed   bool
 	err      error // ilk iz yazım hatası
 }
@@ -73,10 +82,16 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 		tw:       NewTraceWriter(trace),
 		faultRng: rand.New(rand.NewPCG(cfg.Seed, faultStream)),
 		netRng:   rand.New(rand.NewPCG(cfg.Seed, netStream)),
+		partRng:  newStream(cfg.Seed, partStream),
+		lossRng:  newStream(cfg.Seed, lossStream),
+		spikeRng: newStream(cfg.Seed, spikeStream),
 		nodes:    make([]raft.Node, cfg.Nodes),
 		disks:    make([]memDisk, cfg.Nodes),
 		ticks:    make([]uint64, cfg.Nodes),
 		gen:      make([]uint64, cfg.Nodes),
+		last:     make([]raft.Status, cfg.Nodes),
+		inv:      newInvariants(cfg.Nodes),
+		leaderMs: -1,
 	}
 	for id := uint64(1); id <= uint64(cfg.Nodes); id++ {
 		s.peers = append(s.peers, id)
@@ -90,10 +105,14 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 			return nil, err
 		}
 		s.nodes[id-1] = n
+		s.last[id-1] = n.Status()
 	}
 	s.push(event{at: tickMs, kind: evTick})
 	if cfg.Faults.CrashMeanMs > 0 && cfg.Faults.MaxDown > 0 {
 		s.push(event{at: s.nextCrashDelay(), kind: evCrash})
+	}
+	if s.partitionEnabled() {
+		s.push(event{at: s.nextPartitionAt(), kind: evPartition})
 	}
 	return s, s.err
 }
@@ -105,6 +124,10 @@ func Run(cfg Config, trace io.Writer) (Result, error) {
 		return Result{}, err
 	}
 	if err := s.RunUntil(cfg.DurationMs); err != nil {
+		_, cerr := s.Close() // ihlal izi diske yazılabilsin; yazım hatası yutulmaz
+		if cerr != nil && !errors.Is(err, cerr) {
+			err = errors.Join(err, cerr)
+		}
 		return Result{}, err
 	}
 	return s.Close()
@@ -135,6 +158,7 @@ func (s *Sim) newIncarnation(id uint64) (raft.Node, error) {
 		HeartbeatTick: heartbeatTick,
 		HardState:     d.hs,
 		Entries:       d.entries,
+		Rand:          rand.New(rand.NewPCG(s.cfg.Seed, raftStream+id<<32+s.gen[id-1])),
 	})
 }
 
@@ -180,6 +204,10 @@ func (s *Sim) Revive(id uint64) error {
 	}
 	s.nodes[id-1] = n
 	s.emit(Event{Node: id, Kind: KindRevive})
+	s.last[id-1] = raft.Status{}
+	if err := s.observe(id); err != nil {
+		return err
+	}
 	if err := s.drain(id); err != nil {
 		return err
 	}
@@ -222,7 +250,7 @@ func (s *Sim) Close() (Result, error) {
 	if s.err != nil {
 		err = s.err
 	}
-	return Result{Events: n, Hash: sum}, err
+	return Result{Events: n, Hash: sum, LeaderMs: s.leaderMs}, err
 }
 
 func (s *Sim) handle(e event) error {
@@ -235,6 +263,9 @@ func (s *Sim) handle(e event) error {
 			}
 			s.ticks[id-1]++
 			n.Tick()
+			if err := s.observe(id); err != nil {
+				return err
+			}
 			if err := s.drain(id); err != nil {
 				return err
 			}
@@ -244,6 +275,10 @@ func (s *Sim) handle(e event) error {
 		return s.deliver(e.msg)
 	case evCrash:
 		return s.crash()
+	case evPartition:
+		s.startPartition()
+	case evHeal:
+		s.heal()
 	case evRevive:
 		if s.nodes[e.node-1] != nil || s.gen[e.node-1] != e.gen {
 			return nil // elle diriltildi ya da arada yeniden öldürüldü (başka ölümün olayı)
@@ -258,6 +293,10 @@ func (s *Sim) deliver(m pb.Message) error {
 		s.emit(Event{Node: m.To, Kind: KindDrop, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "bad_to"})
 		return nil
 	}
+	if s.partitioned(m.From, m.To) {
+		s.emit(Event{Node: m.To, Kind: KindDrop, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "partition"})
+		return nil
+	}
 	n := s.nodes[m.To-1]
 	if n == nil {
 		s.emit(Event{Node: m.To, Kind: KindDrop, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "dead"})
@@ -266,6 +305,9 @@ func (s *Sim) deliver(m pb.Message) error {
 	s.emit(Event{Node: m.To, Kind: KindDeliver, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: m.Index, Commit: m.Commit})
 	if err := n.Step(m); err != nil {
 		s.emit(Event{Node: m.To, Kind: KindStepErr, From: m.From, To: m.To, Msg: m.Type.String(), Note: err.Error()})
+	}
+	if err := s.observe(m.To); err != nil {
+		return err
 	}
 	return s.drain(m.To)
 }
@@ -294,7 +336,7 @@ func (s *Sim) drain(id uint64) error {
 		}
 		for _, m := range r.Messages {
 			s.emit(Event{Node: id, Kind: KindSend, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: m.Index, Commit: m.Commit})
-			s.push(event{at: s.now + s.randRange(s.netRng, s.cfg.Net.MinDelayMs, s.cfg.Net.MaxDelayMs), kind: evDeliver, node: m.To, msg: m})
+			s.route(m)
 		}
 		for _, e := range r.Committed {
 			s.emit(Event{Node: id, Kind: KindApply, Term: e.Term, Index: e.Index})
@@ -304,6 +346,9 @@ func (s *Sim) drain(id uint64) error {
 }
 
 func (s *Sim) crash() error {
+	if !s.faultsActive() {
+		return nil // UntilMs sonrası yeni çökme ve yeniden planlama yok
+	}
 	var live []uint64
 	for _, id := range s.peers {
 		if s.nodes[id-1] != nil {
@@ -328,4 +373,23 @@ func (s *Sim) nextCrashDelay() int64 {
 // randRange [lo, hi] aralığından çeker (Validate lo<=hi sağlar).
 func (s *Sim) randRange(r *rand.Rand, lo, hi int64) int64 {
 	return lo + r.Int64N(hi-lo+1)
+}
+
+// observe düğümün Status'unu önceki gözlemle karşılaştırır; değiştiyse state olayı yazar.
+func (s *Sim) observe(id uint64) error {
+	st := s.nodes[id-1].Status()
+	if st == s.last[id-1] {
+		return nil
+	}
+	s.last[id-1] = st
+	s.emit(Event{Node: id, Kind: KindState, Term: st.Term, Vote: st.Vote,
+		Note: "role=" + st.State.String() + " lead=" + strconv.FormatUint(st.Lead, 10)})
+	if st.State == raft.StateLeader && s.leaderMs < 0 {
+		s.leaderMs = s.now
+	}
+	if name, detail := s.inv.check(id, st); name != "" {
+		s.emit(Event{Node: id, Kind: KindViolation, Term: st.Term, Note: name + ": " + detail})
+		return &InvariantError{Name: name, TMs: s.now, Detail: detail}
+	}
+	return nil
 }

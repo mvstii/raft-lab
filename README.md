@@ -60,7 +60,7 @@ etrafına giydirilen bir kabuktur.
 | Hafta | Kilometre taşı | Durum |
 |---|---|---|
 | 1 | İskelet ve sahte dünya | ✅ |
-| 2 | Lider seçimi (3A) · `v0.1-secim` | ☐ |
+| 2 | Lider seçimi (3A) · `v0.1-secim` | ✅ |
 | 3 | Log çoğaltma (3B) · `v0.2-kayit` | ☐ |
 | 4 | Kalıcılık (3C) + iz görüntüleyici | ☐ |
 | 5 | Snapshot (3D) + bug enjeksiyonu | ☐ |
@@ -71,6 +71,20 @@ etrafına giydirilen bir kabuktur.
 ## Bu hafta öğrendiğim
 
 <!-- Her Cumartesi 3 cümle. En yeni üstte. -->
+
+### Hafta 2
+- Seçim zaman aşımının rastgeleliğini çekirdeğe dışarıdan (tohumdan türetilen PCG) vermek, bölünmüş oyları hem seyrek hem tekrar üretilebilir yaptı.
+- §5.4.1 log güncelliği kuralını log henüz boşken bile koymak bedavaydı; H3'te unutulursa Lider Bütünlüğü sessizce bozulurdu.
+- 5 düğüm, ölüm + bölünme + kayıp + kopya altında 1000 tohum: 0 invariant ihlali; ilk lider ort/p50/p99 = 129/123/252 ms, failover 154/140/310 ms.
+
+```
+İlk lider süresi (5 düğüm, hatasız, 1000 tohum; 50 ms kova)
+100-149 ms  ██████████████████████████████████████████ 901
+150-199 ms  ███                                         72
+200-249 ms  ▌                                           13
+250-299 ms  ▌                                           12
+300-349 ms  ▌                                            2
+```
 
 ### Hafta 1
 - Çekirdeği I/O'suz tutmak (zaman `Tick()`, mesaj `Step()`, çıktı `Ready()`) tüm zamanı ve ağı simülatöre bıraktı; aynı tohum her seferinde aynı iz hash'ini veriyor.

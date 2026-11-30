@@ -11,16 +11,20 @@ import (
 
 // Kind sabitleri (iz olay türleri).
 const (
-	KindStart   = "start"
-	KindKill    = "kill"
-	KindRevive  = "revive"
-	KindPersist = "persist"
-	KindSend    = "send"
-	KindDeliver = "deliver"
-	KindDrop    = "drop"
-	KindStepErr = "step_err"
-	KindApply   = "apply"
-	KindEnd     = "end"
+	KindStart     = "start"
+	KindKill      = "kill"
+	KindRevive    = "revive"
+	KindPersist   = "persist"
+	KindSend      = "send"
+	KindDeliver   = "deliver"
+	KindDrop      = "drop"
+	KindStepErr   = "step_err"
+	KindApply     = "apply"
+	KindEnd       = "end"
+	KindState     = "state"
+	KindPartition = "partition"
+	KindHeal      = "heal"
+	KindViolation = "violation"
 )
 
 // Event bir iz satırıdır. Alan sırası bayt çıktısını belirler. Tohum, zaman

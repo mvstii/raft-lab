@@ -5,14 +5,17 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"testing"
+
+	"github.com/mvstii/raft-lab/sim"
 )
 
 // -seeds: `go test ./... -seeds=N` bu pakette kullanılmasa da düşmesin.
 var _ = flag.Int("seeds", 20, "kullanılmaz")
 
-var outRe = regexp.MustCompile(`^seed=1 nodes=3 sim=10s events=\d+ hash=[0-9a-f]{6}\n$`)
+var outRe = regexp.MustCompile(`^seed=1 nodes=3 sim=10s events=\d+ hash=[0-9a-f]{6} leader_ms=-?\d+\n$`)
 
 func TestRunOutputFormat(t *testing.T) {
 	var out, errb bytes.Buffer
@@ -72,6 +75,10 @@ func TestRunBadFlags(t *testing.T) {
 		{"-nodes", "0"},
 		{"-nodes", "16"},
 		{"-duration", "25h"},
+		{"-faults", "bogus"},
+		{"-faults", "kill,,drop"},
+		{"-faults", "kill,nope"},
+		{"-faults", ""},
 		{"extra"},
 	}
 	for _, args := range cases {
@@ -102,5 +109,41 @@ func TestRunSmallCluster(t *testing.T) {
 		if code := run([]string{"-nodes", n}, &out, &errb); code != 0 {
 			t.Fatalf("nodes=%s exit %d: %s", n, code, errb.String())
 		}
+	}
+}
+
+func TestRunFaultsFlag(t *testing.T) {
+	line := func(args ...string) string {
+		var out, errb bytes.Buffer
+		if code := run(args, &out, &errb); code != 0 {
+			t.Fatalf("%v: exit %d: %s", args, code, errb.String())
+		}
+		return out.String()
+	}
+	def := line("-seed", "3")
+	all := line("-seed", "3", "-nodes", "5", "-faults", "all")
+	if all != line("-seed", "3", "-nodes", "5", "-faults", "kill,part,delay,drop,dup") {
+		t.Fatal("all != full list")
+	}
+	if all != line("-seed", "3", "-nodes", "5", "-faults", "all") {
+		t.Fatal("not deterministic")
+	}
+	if none := line("-seed", "3", "-faults", "none"); none == def {
+		t.Fatal("none must differ from kill")
+	}
+	for _, f := range []string{"part", "delay", "drop", "dup"} {
+		line("-seed", "3", "-nodes", "5", "-faults", f)
+	}
+}
+
+// "kill" seçimi, run()'ın uyguladığı düğüm/süre geçersiz kılmalarıyla DefaultConfig'e eşit olmalı.
+func TestFaultConfigKillEqualsDefault(t *testing.T) {
+	want := sim.DefaultConfig(3)
+	got := faultConfig(3, map[string]bool{"kill": true})
+	got.Nodes = want.Nodes
+	got.Faults.MaxDown = (want.Nodes - 1) / 2
+	got.DurationMs = want.DurationMs
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("faultConfig(kill) = %+v, want %+v", got, want)
 	}
 }
