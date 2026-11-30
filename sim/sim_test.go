@@ -414,12 +414,32 @@ func TestStaleReviveIgnoredAfterManualKillCycle(t *testing.T) {
 func TestGoldenHashSeed1(t *testing.T) {
 	// toolchain/platform kayması veya bilinçli iz formatı değişikliğinde güncellenir;
 	// güncelleme PR'da gerekçelendirilir. Linux CI'da geçmesi Windows ile eşitliği dolaylı kanıtlar.
-	const want = "41e38e44f71e0c9b1652eae2cdb74955cae9458d2fe3408cfc42c985ae1b0e00"
+	const want = "1fa6e7e3543b1925311f5848da980f0071896debf2d884897990ce55442e2568"
 	r, err := Run(DefaultConfig(1), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := hex.EncodeToString(r.Hash[:]); got != want {
 		t.Fatalf("seed 1 hash = %s, want %s", got, want)
+	}
+}
+
+func TestStateEventsEmitted(t *testing.T) {
+	var buf bytes.Buffer
+	if _, err := Run(noCrash(1), &buf); err != nil {
+		t.Fatal(err)
+	}
+	evs := parseTrace(t, buf.Bytes())
+	if count(evs, KindState) == 0 {
+		t.Fatal("no state events")
+	}
+	leader := false
+	for _, e := range evs {
+		if e.Kind == KindState && strings.HasPrefix(e.Note, "role=leader lead=") && e.Term > 0 {
+			leader = true
+		}
+	}
+	if !leader {
+		t.Fatal("no state event with role=leader")
 	}
 }

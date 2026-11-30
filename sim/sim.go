@@ -55,8 +55,9 @@ type Sim struct {
 	peers    []uint64
 	nodes    []raft.Node // ölü düğüm nil
 	disks    []memDisk
-	gen      []uint64 // düğüm başına ölüm nesli (her kill artırır)
-	ticks    []uint64 // tüm enkarnasyonlar toplamı
+	gen      []uint64      // düğüm başına ölüm nesli (her kill artırır)
+	ticks    []uint64      // tüm enkarnasyonlar toplamı
+	last     []raft.Status // observe: düğümün son gözlenen durumu
 	closed   bool
 	err      error // ilk iz yazım hatası
 }
@@ -78,6 +79,7 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 		disks:    make([]memDisk, cfg.Nodes),
 		ticks:    make([]uint64, cfg.Nodes),
 		gen:      make([]uint64, cfg.Nodes),
+		last:     make([]raft.Status, cfg.Nodes),
 	}
 	for id := uint64(1); id <= uint64(cfg.Nodes); id++ {
 		s.peers = append(s.peers, id)
@@ -91,6 +93,7 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 			return nil, err
 		}
 		s.nodes[id-1] = n
+		s.last[id-1] = n.Status()
 	}
 	s.push(event{at: tickMs, kind: evTick})
 	if cfg.Faults.CrashMeanMs > 0 && cfg.Faults.MaxDown > 0 {
@@ -182,6 +185,10 @@ func (s *Sim) Revive(id uint64) error {
 	}
 	s.nodes[id-1] = n
 	s.emit(Event{Node: id, Kind: KindRevive})
+	s.last[id-1] = raft.Status{}
+	if err := s.observe(id); err != nil {
+		return err
+	}
 	if err := s.drain(id); err != nil {
 		return err
 	}
@@ -269,6 +276,9 @@ func (s *Sim) deliver(m pb.Message) error {
 	if err := n.Step(m); err != nil {
 		s.emit(Event{Node: m.To, Kind: KindStepErr, From: m.From, To: m.To, Msg: m.Type.String(), Note: err.Error()})
 	}
+	if err := s.observe(m.To); err != nil {
+		return err
+	}
 	return s.drain(m.To)
 }
 
@@ -330,4 +340,16 @@ func (s *Sim) nextCrashDelay() int64 {
 // randRange [lo, hi] aralığından çeker (Validate lo<=hi sağlar).
 func (s *Sim) randRange(r *rand.Rand, lo, hi int64) int64 {
 	return lo + r.Int64N(hi-lo+1)
+}
+
+// observe düğümün Status'unu önceki gözlemle karşılaştırır; değiştiyse state olayı yazar.
+func (s *Sim) observe(id uint64) error {
+	st := s.nodes[id-1].Status()
+	if st == s.last[id-1] {
+		return nil
+	}
+	s.last[id-1] = st
+	s.emit(Event{Node: id, Kind: KindState, Term: st.Term, Vote: st.Vote,
+		Note: "role=" + st.State.String() + " lead=" + strconv.FormatUint(st.Lead, 10)})
+	return nil
 }
