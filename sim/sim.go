@@ -25,8 +25,9 @@ const (
 
 // Result bir koşunun özeti. Events iz satırı sayısıdır.
 type Result struct {
-	Events uint64
-	Hash   [32]byte
+	Events   uint64
+	Hash     [32]byte
+	LeaderMs int64 // ilk liderin görüldüğü an (ms); -1: hiç
 }
 
 // Short hash'in ilk 6 hex hanesi.
@@ -63,6 +64,7 @@ type Sim struct {
 	ticks    []uint64      // tüm enkarnasyonlar toplamı
 	last     []raft.Status // observe: düğümün son gözlenen durumu
 	inv      *invariants
+	leaderMs int64 // ilk lider anı; -1: yok
 	closed   bool
 	err      error // ilk iz yazım hatası
 }
@@ -89,6 +91,7 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 		gen:      make([]uint64, cfg.Nodes),
 		last:     make([]raft.Status, cfg.Nodes),
 		inv:      newInvariants(cfg.Nodes),
+		leaderMs: -1,
 	}
 	for id := uint64(1); id <= uint64(cfg.Nodes); id++ {
 		s.peers = append(s.peers, id)
@@ -244,7 +247,7 @@ func (s *Sim) Close() (Result, error) {
 	if s.err != nil {
 		err = s.err
 	}
-	return Result{Events: n, Hash: sum}, err
+	return Result{Events: n, Hash: sum, LeaderMs: s.leaderMs}, err
 }
 
 func (s *Sim) handle(e event) error {
@@ -378,6 +381,9 @@ func (s *Sim) observe(id uint64) error {
 	s.last[id-1] = st
 	s.emit(Event{Node: id, Kind: KindState, Term: st.Term, Vote: st.Vote,
 		Note: "role=" + st.State.String() + " lead=" + strconv.FormatUint(st.Lead, 10)})
+	if st.State == raft.StateLeader && s.leaderMs < 0 {
+		s.leaderMs = s.now
+	}
 	if name, detail := s.inv.check(id, st); name != "" {
 		s.emit(Event{Node: id, Kind: KindViolation, Term: st.Term, Note: name + ": " + detail})
 		return &InvariantError{Name: name, TMs: s.now, Detail: detail}
