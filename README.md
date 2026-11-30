@@ -1,0 +1,88 @@
+# raft-lab
+
+Sıfırdan Raft + tohumlu hata simülatörü + iz görüntüleyici (Go).
+
+Sunucuları öldür, ağı kopar; veri yine de kaybolmasın. Hedef bunu 10.000 tohumla kanıtlamak.
+
+[![ci](https://github.com/mvstii/raft-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/mvstii/raft-lab/actions/workflows/ci.yml)
+
+> **Durum:** 1. hafta (iskelet + simülatör). Seçim, çoğaltma ve KV henüz yok.
+> Hedef rozet: **10.000 tohum · 0 invariant ihlali · porcupine: doğrusal** (6. hafta).
+
+## Neden
+
+Dağıtık sistemlerde hatalar ancak nadir bir zamanlama denk gelince ortaya çıkar. Bu projede Raft çekirdeği
+ağdan ve saatten bağımsız yazılır (`Step` / `Tick` / `Ready`). Etrafındaki tohumlu simülatör düğüm öldürür,
+mesaj geciktirir, ağı böler. Aynı tohum aynı kaosu üretir, yani her hata tek bir sayıyla birebir tekrar eder.
+
+## Hızlı başlangıç
+
+```sh
+go run ./cmd/raftsim -seed 1                       # seed=1 nodes=3 sim=10s events=14 hash=b65a38
+go run ./cmd/raftsim -seed 1 -trace out.jsonl      # JSONL izi yaz
+go run ./cmd/raftsim -seed 7 -nodes 5 -duration 30s
+```
+
+Aynı tohum her makinede aynı iz hash'ini verir; bu, Windows ve Linux CI'da `TestGoldenHashSeed1` ile denetlenir.
+
+## Nasıl tekrar üretilir
+
+```sh
+go test ./...                       # birim testler + import denetimi
+go test ./raft ./sim -seeds=200     # 200 tohumda determinizm
+go test -race ./...                 # yarış denetimi (Linux/WSL2)
+```
+
+Bir hata bulunduğunda tohumu `sim/regress_test.go`'ya eklenir ve asla silinmez.
+
+## Mimari
+
+```
+İstemci ─▶ Raft çekirdeği ─▶ Ready ─▶ Simülatör / ağ ─▶ Uygula + denetle
+           (Step, Tick;       (HardState, Entries,   (tohumla geciktir,   (KV, invariant'lar,
+            yan etki yok)      Messages, Committed)   düşür, teslim et)    porcupine)
+```
+
+Kilit karar: çekirdek (`raft/`) saat okumaz, ağa yazmaz, goroutine açmaz. `time`, `net`, `os`, `sync`,
+`math/rand`, cgo ve `fmt.Print*` bir test tarafından yasaklanır. Gerçek ağ (gRPC) sonradan aynı çekirdeğin
+etrafına giydirilen bir kabuktur.
+
+| Klasör | İçerik |
+|---|---|
+| `raft/` | I/O'suz çekirdek: `Node` arayüzü, `Ready`/`Advance` |
+| `raft/raftpb/` | Mesaj tipleri (saf Go) |
+| `sim/` | Tohumlu PCG, sahte saat, olay kuyruğu, hata menüsü, JSONL iz |
+| `cmd/raftsim/` | Simülatör CLI |
+| `kv/`, `transport/grpc/`, `cmd/raftd/`, `viewer/` | Sonraki haftalar |
+
+## Yol haritası
+
+| Hafta | Kilometre taşı | Durum |
+|---|---|---|
+| 1 | İskelet ve sahte dünya | ✅ |
+| 2 | Lider seçimi (3A) · `v0.1-secim` | ☐ |
+| 3 | Log çoğaltma (3B) · `v0.2-kayit` | ☐ |
+| 4 | Kalıcılık (3C) + iz görüntüleyici | ☐ |
+| 5 | Snapshot (3D) + bug enjeksiyonu | ☐ |
+| 6 | KV + porcupine | ☐ |
+| 7 | Gerçek ağ (gRPC) | ☐ |
+| 8 | Cila ve yayın · `v1.0` | ☐ |
+
+## Bu hafta öğrendiğim
+
+<!-- Her Cumartesi 3 cümle. En yeni üstte. -->
+
+### Hafta 1
+- …
+- …
+- …
+
+## Kaynaklar
+
+- Ongaro & Ousterhout, *In Search of an Understandable Consensus Algorithm* (Raft makalesi)
+- MIT 6.5840 Lab 3–4 · RaftScope · Jon Gjengset, *Students' Guide to Raft*
+- etcd-io/raft ve hashicorp/raft yalnız okuma referansıdır; kod kopyalanmaz.
+
+## Lisans
+
+MIT. Bkz. [`LICENSE`](LICENSE) ve [`THIRD_PARTY.md`](THIRD_PARTY.md).
