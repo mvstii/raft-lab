@@ -636,3 +636,89 @@ func TestUnknownTypesIgnored(t *testing.T) {
 		}
 	}
 }
+
+// varRand k'yi testin ortasında değiştirmeye izin verir.
+type varRand struct{ k *uint64 }
+
+func (v varRand) Uint64N(uint64) uint64 { return *v.k }
+
+// pump düğümlerin Ready'lerini boşaltıp mesajları hedefe taşır; düğüm 3 "ölü" (mesajı atılır).
+func pump(t *testing.T, nodes map[uint64]Node) {
+	t.Helper()
+	for moved := true; moved; {
+		moved = false
+		for _, id := range []uint64{1, 2} {
+			r := nodes[id].Ready()
+			nodes[id].Advance(r)
+			for _, m := range r.Messages {
+				if dst, ok := nodes[m.To]; ok {
+					moved = true
+					if err := dst.Step(m); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestSplitVoteResolves(t *testing.T) {
+	var k1, k2 uint64
+	nodes := map[uint64]Node{}
+	for id, k := range map[uint64]*uint64{1: &k1, 2: &k2} {
+		c := baseConfig()
+		c.ID = id
+		c.Rand = varRand{k}
+		nodes[id] = mustNode(t, c)
+	}
+	// İki aday aynı tıkta zaman aşımına uğrar (k=0 → 10. tık); 2'nin yeniden çekimi 3 olur.
+	for i := 0; i < 9; i++ {
+		nodes[1].Tick()
+		nodes[2].Tick()
+	}
+	k2 = 3
+	nodes[1].Tick()
+	nodes[2].Tick()
+	for id := uint64(1); id <= 2; id++ {
+		if st := nodes[id].Status(); st.State != StateCandidate || st.Term != 1 || st.Vote != id {
+			t.Fatalf("node %d after timeout: %+v", id, st)
+		}
+	}
+	pump(t, nodes)
+	for id := uint64(1); id <= 2; id++ {
+		if st := nodes[id].Status(); st.State != StateCandidate || st.Term != 1 {
+			t.Fatalf("split vote must elect nobody, node %d: %+v", id, st)
+		}
+	}
+	// Yeniden çekilen zaman aşımı: 1 → 10 tık, 2 → 13 tık; 1 term 2'de tek başına kazanır.
+	for i := 0; i < 10; i++ {
+		nodes[1].Tick()
+		nodes[2].Tick()
+		pump(t, nodes)
+	}
+	s1, s2 := nodes[1].Status(), nodes[2].Status()
+	if s1.State != StateLeader || s1.Term != 2 {
+		t.Fatalf("node 1 = %+v, want leader term 2", s1)
+	}
+	if s2.State != StateFollower || s2.Term != 2 || s2.Vote != 1 || s2.Lead != 1 {
+		t.Fatalf("node 2 = %+v, want follower term 2 vote 1 lead 1", s2)
+	}
+}
+
+func TestHigherTermVoteAfterVotingGrants(t *testing.T) {
+	n := mustNode(t, baseConfig())
+	n.Advance(step(t, n, vote(2, 5, 0, 0)))
+	if st := n.Status(); st.Term != 5 || st.Vote != 2 {
+		t.Fatalf("setup: %+v", st)
+	}
+	r := step(t, n, vote(3, 6, 0, 0))
+	if r.HardState != (pb.HardState{Term: 6, Vote: 3}) {
+		t.Fatalf("HardState = %+v, want {6,3}", r.HardState)
+	}
+	if !reflect.DeepEqual(r.Messages, []pb.Message{resp(3, 6, false)}) {
+		t.Fatalf("Messages = %+v", r.Messages)
+	}
+	if st := n.Status(); st.Term != 6 || st.Vote != 3 || st.State != StateFollower {
+		t.Fatalf("Status = %+v", st)
+	}
+}
