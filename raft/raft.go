@@ -20,6 +20,7 @@ type node struct {
 	state                             StateType
 	lead                              uint64
 	rand                              Rand
+	votes                             []int8 // peer indeksli: 0 yok, 1 kabul, -1 red
 }
 
 func (n *node) Step(m pb.Message) error {
@@ -43,6 +44,8 @@ func (n *node) Step(m pb.Message) error {
 	switch m.Type {
 	case pb.MsgVote:
 		n.handleVote(m)
+	case pb.MsgVoteResp:
+		n.handleVoteResp(m)
 	}
 	return nil
 }

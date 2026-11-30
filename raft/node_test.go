@@ -448,3 +448,68 @@ func TestLowerTermVoteRejectedWithOwnTerm(t *testing.T) {
 		t.Fatalf("Ready = %+v", r)
 	}
 }
+
+func voteResp(from, term uint64, reject bool) pb.Message {
+	return pb.Message{Type: pb.MsgVoteResp, From: from, To: 1, Term: term, Reject: reject}
+}
+
+func candidate(t *testing.T, peers ...uint64) Node {
+	t.Helper()
+	c := baseConfig()
+	c.Peers = peers
+	n := mustNode(t, c)
+	tickN(n, 10)
+	if n.Status().State != StateCandidate {
+		t.Fatal("not candidate")
+	}
+	return n
+}
+
+func TestCandidateWinsWithQuorum(t *testing.T) {
+	n := candidate(t, 1, 2, 3)
+	step(t, n, voteResp(2, 1, false))
+	if st := n.Status(); st.State != StateLeader || st.Lead != 1 || st.Term != 1 {
+		t.Fatalf("Status = %+v", st)
+	}
+	n5 := candidate(t, 1, 2, 3, 4, 5)
+	step(t, n5, voteResp(5, 1, false))
+	if n5.Status().State != StateCandidate {
+		t.Fatal("2 of 5 must not win")
+	}
+	step(t, n5, voteResp(3, 1, false))
+	if n5.Status().State != StateLeader {
+		t.Fatal("3 of 5 must win")
+	}
+}
+
+func TestDuplicateVoteRespCountedOnce(t *testing.T) {
+	n := candidate(t, 1, 2, 3, 4, 5)
+	for i := 0; i < 3; i++ {
+		step(t, n, voteResp(2, 1, false))
+	}
+	if n.Status().State != StateCandidate {
+		t.Fatal("duplicate grants elected")
+	}
+}
+
+func TestStaleTermVoteRespIgnored(t *testing.T) {
+	n := candidate(t, 1, 2, 3)
+	step(t, n, voteResp(2, 0, false))
+	if n.Status().State != StateCandidate {
+		t.Fatal("stale-term grant counted")
+	}
+}
+
+func TestRejectsDoNotElect(t *testing.T) {
+	n := candidate(t, 1, 2, 3)
+	step(t, n, voteResp(2, 1, true))
+	step(t, n, voteResp(3, 1, true))
+	if st := n.Status(); st.State != StateCandidate {
+		t.Fatalf("rejects elected: %+v", st)
+	}
+	// aynı peer'in ilk yanıtı geçerlidir; sonradan gelen kabul sayılmaz
+	step(t, n, voteResp(3, 1, false))
+	if n.Status().State != StateCandidate {
+		t.Fatal("second response from same peer must not flip the count")
+	}
+}

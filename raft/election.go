@@ -1,6 +1,10 @@
 package raft
 
-import pb "github.com/mvstii/raft-lab/raft/raftpb"
+import (
+	"sort"
+
+	pb "github.com/mvstii/raft-lab/raft/raftpb"
+)
 
 // Seçim mantığı (Raft §5.2). Çekirdek I/O'suzdur; rastgelelik Config.Rand'dan gelir.
 
@@ -32,7 +36,9 @@ func (n *node) becomeFollower(term, lead uint64) {
 // campaign aday olur ve oy ister; tek düğümde anında lider olur.
 func (n *node) campaign() {
 	n.becomeCandidate()
-	if len(n.peers) == 1 {
+	n.votes = make([]int8, len(n.peers))
+	n.votes[n.peerIndex(n.id)] = 1
+	if n.quorumGranted() {
 		n.becomeLeader()
 		return
 	}
@@ -57,6 +63,7 @@ func (n *node) becomeLeader() {
 	n.state = StateLeader
 	n.lead = n.id
 	n.heartbeatElapsed = 0
+	n.votes = nil
 }
 
 // lastLog son log girdisinin term ve indeksini döner (boş log: 0, 0).
@@ -78,4 +85,37 @@ func (n *node) handleVote(m pb.Message) {
 		n.resetElectionTimer()
 	}
 	n.msgs = append(n.msgs, pb.Message{Type: pb.MsgVoteResp, From: n.id, To: m.From, Term: n.hs.Term, Reject: !grant})
+}
+
+func (n *node) peerIndex(id uint64) int {
+	return sort.Search(len(n.peers), func(i int) bool { return n.peers[i] >= id })
+}
+
+func (n *node) quorumGranted() bool {
+	g := 0
+	for _, v := range n.votes {
+		if v > 0 {
+			g++
+		}
+	}
+	return g >= len(n.peers)/2+1
+}
+
+// handleVoteResp yalnız aynı term'deki adayda sayar (düşük term Step'te elenir).
+func (n *node) handleVoteResp(m pb.Message) {
+	if n.state != StateCandidate || m.Term != n.hs.Term {
+		return
+	}
+	i := n.peerIndex(m.From)
+	if n.votes[i] != 0 {
+		return
+	}
+	if m.Reject {
+		n.votes[i] = -1
+		return
+	}
+	n.votes[i] = 1
+	if n.quorumGranted() {
+		n.becomeLeader()
+	}
 }
