@@ -23,8 +23,8 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 |---|---|---|---|
 | 0 | İlk 3 gün: okuma, repo, kurulum, kararlar | — | ✅ (okuma hariç) |
 | H1 | İskelet, Node arayüzü, simülatör, JSONL iz | — | ✅ PR #1, #2 birleşti |
-| H2 | Lider seçimi (3A), hata menüsü | v0.1-secim | 🔄 kod bitti, `feat/hafta2-secim` (PR/etiket bekliyor) |
-| H3 | Log çoğaltma (3B), Şekil 8 testi | v0.2-kayit | ☐ |
+| H2 | Lider seçimi (3A), hata menüsü | v0.1-secim | ✅ PR #3, etiket v0.1-secim |
+| H3 | Log çoğaltma (3B), Şekil 8 testi | v0.2-kayit | 🔄 `feat/hafta3-kayit` (SPEC) |
 | H4 | Kalıcılık (3C, bbolt) + iz görüntüleyici | — | ☐ |
 | H5 | Snapshot (3D), 5 bug bayrağı, gecelik 10k | — | ☐ |
 | H6 | KV + porcupine (MVP sonu) | — | ☐ |
