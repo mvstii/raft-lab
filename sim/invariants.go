@@ -35,6 +35,10 @@ type invariants struct {
 	committed []commitRec // indeks-1; ilk commit edilen girdi (I5, I6)
 	applied   []applyRec  // indeks-1; ilk uygulanan (term, veri) (I6)
 	lastApply []uint64    // düğüm başına bu enkarnasyonda son uygulanan indeks (I8)
+
+	// allowUnrecordedLead yalnız testler içindir: elle mesaj enjekte eden testler
+	// lidersiz bir term'de Lead!=0 üretir; bayrak kapalıyken bu LeadConsistency ihlalidir.
+	allowUnrecordedLead bool
 }
 
 // commitRec bir girdinin ilk commit kaydıdır. at: commit'i ilk kalıcılaştıran
@@ -62,9 +66,13 @@ func (v *invariants) check(id uint64, st raft.Status) (name, detail string) {
 	}
 	if st.State == raft.StateFollower && st.Lead != 0 {
 		k := sort.Search(len(v.leaders), func(j int) bool { return v.leaders[j].term >= st.Term })
-		// Kayıtsız term atlanır: elle enjekte edilen mesajlı testler lidersiz Lead üretir.
-		if k < len(v.leaders) && v.leaders[k].term == st.Term && v.leaders[k].leader != st.Lead {
-			return "LeadConsistency", "node " + u(id) + " term " + u(st.Term) + " lead " + u(st.Lead) + ", recorded leader " + u(v.leaders[k].leader)
+		// Kayıtsız term yalnız test bayrağıyla atlanır: elle enjekte edilen mesajlı testler lidersiz Lead üretir.
+		if k < len(v.leaders) && v.leaders[k].term == st.Term {
+			if v.leaders[k].leader != st.Lead {
+				return "LeadConsistency", "node " + u(id) + " term " + u(st.Term) + " lead " + u(st.Lead) + ", recorded leader " + u(v.leaders[k].leader)
+			}
+		} else if !v.allowUnrecordedLead {
+			return "LeadConsistency", "node " + u(id) + " term " + u(st.Term) + " lead " + u(st.Lead) + ", no recorded leader"
 		}
 	}
 	if st.State == raft.StateLeader {

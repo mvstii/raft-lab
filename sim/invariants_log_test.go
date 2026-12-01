@@ -110,6 +110,17 @@ func TestLeadConsistencyDetects(t *testing.T) {
 	wantName(t, n, d, "LeadConsistency")
 }
 
+func TestLeadConsistencyUnrecordedDetects(t *testing.T) {
+	st := raft.Status{ID: 2, Term: 2, State: raft.StateFollower, Lead: 1}
+	v := newInvariants(3)
+	n, d := v.check(2, st)
+	wantName(t, n, d, "LeadConsistency")
+	v = newInvariants(3)
+	v.allowUnrecordedLead = true
+	n, d = v.check(2, st)
+	wantName(t, n, d, "")
+}
+
 // Geç commit: term-2 lider seçildikten sonra eski term'de commit edilen yeni kayıt (from) denetlenir.
 func TestLeaderCompletenessLateCommitDetects(t *testing.T) {
 	v, disks := newInvariants(2), make([]memDisk, 2)

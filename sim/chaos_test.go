@@ -198,12 +198,19 @@ func runLogSafety(t *testing.T, name string, mk func(uint64) Config) {
 		if _, err := Run(mk(seed), &buf); err != nil {
 			t.Fatalf("%s seed %d: %v", name, seed, err)
 		}
-		lat = append(lat, commitLatencies(parseKinds(t, buf.Bytes(), KindPropose, KindApply, KindKill))...)
+		l := commitLatencies(parseKinds(t, buf.Bytes(), KindPropose, KindApply, KindKill))
+		if len(l) == 0 {
+			t.Fatalf("%s seed %d: no committed proposals observed", name, seed)
+		}
+		lat = append(lat, l...)
 	}
 	sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
 	t.Logf("%s commit latency ms: p50=%d p99=%d (samples=%d, seeds=%d)", name, percentile(lat, 50), percentile(lat, 99), len(lat), *seeds)
 	if len(lat) == 0 {
 		t.Fatalf("%s: no committed proposals observed", name)
+	}
+	if p99 := percentile(lat, 99); p99 > 1000 {
+		t.Fatalf("%s: commit latency p99 %d ms > 1000", name, p99)
 	}
 }
 
