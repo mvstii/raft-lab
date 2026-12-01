@@ -71,6 +71,7 @@ type Sim struct {
 	leaderMs int64 // ilk lider anı; -1: yok
 	closed   bool
 	shadow   []storage.Store // yalnız testler: her Save yansıtılır, revive'da Load karşılaştırılır
+	shadowN  int             // yalnız testler: yapılan gölge karşılaştırması sayısı
 	err      error           // ilk iz yazım hatası
 }
 

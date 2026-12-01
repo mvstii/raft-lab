@@ -20,6 +20,7 @@ func (s *Sim) shadowCheck(id uint64) error {
 	if s.shadow == nil {
 		return nil
 	}
+	s.shadowN++
 	hs, ents, err := s.shadow[id-1].Load()
 	if err != nil {
 		return err

@@ -18,7 +18,6 @@ func TestSimBoltShadow(t *testing.T) {
 	for seed := uint64(1); seed <= 3; seed++ {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			cfg := ChaosConfig(seed)
-			cfg.DurationMs = 2000
 			s, err := New(cfg, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -34,6 +33,14 @@ func TestSimBoltShadow(t *testing.T) {
 			}
 			if err := s.RunUntil(cfg.DurationMs); err != nil {
 				t.Fatal(err)
+			}
+			if s.shadowN == 0 {
+				t.Fatal("no revive: shadow store never compared")
+			}
+			for id := uint64(1); id <= uint64(cfg.Nodes); id++ { // son durum: her düğüm
+				if err := s.shadowCheck(id); err != nil {
+					t.Fatalf("node %d: %v", id, err)
+				}
 			}
 			if _, err := s.Close(); err != nil {
 				t.Fatal(err)
