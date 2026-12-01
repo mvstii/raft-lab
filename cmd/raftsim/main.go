@@ -21,7 +21,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	seed := fs.Uint64("seed", 1, "rastgele tohum")
 	nodes := fs.Int("nodes", 3, "düğüm sayısı (1-15)")
 	duration := fs.Duration("duration", 10*time.Second, "simüle edilecek süre (ms'nin katı)")
-	faults := fs.String("faults", "kill", "hatalar (virgüllü): kill,part,delay,drop,dup | all | none")
+	faults := fs.String("faults", "kill", "hatalar (virgüllü): kill,part,delay,drop,dup,mid | all | none")
 	tracePath := fs.String("trace", "", "JSONL iz dosyası (boş: yazma)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -80,16 +80,16 @@ func parseFaults(s string) (map[string]bool, error) {
 	sel := map[string]bool{}
 	switch s {
 	case "all":
-		s = "kill,part,delay,drop,dup"
+		s = "kill,part,delay,drop,dup,mid"
 	case "none":
 		return sel, nil
 	}
 	for _, f := range strings.Split(s, ",") {
 		switch f {
-		case "kill", "part", "delay", "drop", "dup":
+		case "kill", "part", "delay", "drop", "dup", "mid":
 			sel[f] = true
 		default:
-			return nil, fmt.Errorf("bilinmeyen hata %q (kill,part,delay,drop,dup,all,none)", f)
+			return nil, fmt.Errorf("bilinmeyen hata %q (kill,part,delay,drop,dup,mid,all,none)", f)
 		}
 	}
 	return sel, nil
@@ -113,6 +113,9 @@ func faultConfig(seed uint64, sel map[string]bool) sim.Config {
 	}
 	if !sel["dup"] {
 		c.Faults.DupPermille = 0
+	}
+	if !sel["mid"] || !sel["kill"] {
+		c.Faults.MidDrainPermille = 0
 	}
 	return c
 }

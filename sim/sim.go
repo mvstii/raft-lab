@@ -23,6 +23,7 @@ const (
 	netStream     = 0x6e6574     // "net"
 	raftStream    = 0x72616674   // "raft"
 	workStream    = 0x776f726b   // "work"
+	drainStream   = 0x6472616e   // "dran"
 )
 
 // Result bir koşunun özeti. Events iz satırı sayısıdır.
@@ -59,8 +60,10 @@ type Sim struct {
 	lossRng  *rand.Rand
 	spikeRng *rand.Rand
 	workRng  *rand.Rand
-	propN    uint64 // öneri deneme sayacı (Data = p<propN>)
-	part     []bool // aktif bölünmede azınlık tarafı (indeks id-1); nil → yok
+	drainRng *rand.Rand
+	armed    []armState // K16: silahlı (ara-drain çökecek) düğümler
+	propN    uint64     // öneri deneme sayacı (Data = p<propN>)
+	part     []bool     // aktif bölünmede azınlık tarafı (indeks id-1); nil → yok
 	peers    []uint64
 	nodes    []raft.Node // ölü düğüm nil
 	disks    []memDisk
@@ -94,6 +97,8 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 		lossRng:  newStream(cfg.Seed, lossStream),
 		spikeRng: newStream(cfg.Seed, spikeStream),
 		workRng:  newStream(cfg.Seed, workStream),
+		drainRng: newStream(cfg.Seed, drainStream),
+		armed:    make([]armState, cfg.Nodes),
 		nodes:    make([]raft.Node, cfg.Nodes),
 		disks:    make([]memDisk, cfg.Nodes),
 		ticks:    make([]uint64, cfg.Nodes),
@@ -201,10 +206,13 @@ func (s *Sim) Kill(id uint64) error {
 	return s.err
 }
 
-func (s *Sim) kill(id uint64) {
+func (s *Sim) kill(id uint64) { s.killNote(id, "") }
+
+func (s *Sim) killNote(id uint64, note string) {
 	s.nodes[id-1] = nil
 	s.gen[id-1]++
-	s.emit(Event{Node: id, Kind: KindKill})
+	s.armed[id-1] = armState{}
+	s.emit(Event{Node: id, Kind: KindKill, Note: note})
 }
 
 // Revive düğümü diskteki durumdan yeni bir enkarnasyon olarak diriltir.
@@ -298,6 +306,8 @@ func (s *Sim) handle(e event) error {
 		s.heal()
 	case evPropose:
 		return s.propose()
+	case evArmKill:
+		return s.armTimeout(e)
 	case evRevive:
 		if s.nodes[e.node-1] != nil || s.gen[e.node-1] != e.gen {
 			return nil // elle diriltildi ya da arada yeniden öldürüldü (başka ölümün olayı)
@@ -347,6 +357,18 @@ func (s *Sim) drain(id uint64) error {
 				return err
 			}
 		}
+		midPoint := -1 // K16: bu Ready'de ara-drain çökmesi noktası (-1: yok)
+		if a := s.armed[id-1]; a.on && (!pb.IsEmptyHardState(r.HardState) || len(r.Entries) > 0) {
+			if s.faultsActive() {
+				midPoint = a.point
+			} else {
+				s.armed[id-1] = armState{} // hatalar bitti: silah iptal
+			}
+		}
+		if midPoint == 0 {
+			s.killArmed(id, "mid=save") // Ready'den hiçbir şey kalıcı olmaz
+			return nil
+		}
 		prevCommit := s.disks[id-1].hs.Commit
 		if err := s.disks[id-1].Save(r.HardState, r.Entries); err != nil {
 			return err
@@ -372,6 +394,18 @@ func (s *Sim) drain(id uint64) error {
 				ev.Note = "entries=" + strconv.Itoa(len(r.Entries))
 			}
 			s.emit(ev)
+		}
+		if midPoint == 1 {
+			s.killArmed(id, "mid=send") // kalıcı, ama hiçbir mesaj gitmedi
+			return nil
+		}
+		if midPoint == 2 {
+			k := min(s.armed[id-1].k, len(r.Messages))
+			if err := s.sendAll(id, n, r.Messages[:k]); err != nil {
+				return err
+			}
+			s.killArmed(id, "mid=sendk="+strconv.Itoa(k))
+			return nil
 		}
 		if !s.sendBeforeSave {
 			if err := s.sendAll(id, n, r.Messages); err != nil {
@@ -407,15 +441,25 @@ func (s *Sim) crash() error {
 	}
 	var live []uint64
 	for _, id := range s.peers {
-		if s.nodes[id-1] != nil {
+		if s.nodes[id-1] != nil && !s.armed[id-1].on { // silahlı = kapalı sayılır (MaxDown)
 			live = append(live, id)
 		}
 	}
 	if s.cfg.Nodes-len(live) < s.cfg.Faults.MaxDown {
 		victim := live[s.faultRng.IntN(len(live))]
-		s.kill(victim)
 		f := s.cfg.Faults
-		s.push(event{at: s.now + s.randRange(s.faultRng, f.DownMinMs, f.DownMaxMs), kind: evRevive, node: victim, gen: s.gen[victim-1]})
+		down := s.randRange(s.faultRng, f.DownMinMs, f.DownMaxMs)
+		if f.MidDrainPermille > 0 && s.drainRng.Int64N(1000) < f.MidDrainPermille {
+			a := armState{on: true, point: s.drainRng.IntN(3), down: down, gen: s.gen[victim-1]}
+			if a.point == 2 {
+				a.k = 1 + s.drainRng.IntN(3)
+			}
+			s.armed[victim-1] = a
+			s.push(event{at: s.now + armWindowMs, kind: evArmKill, node: victim, gen: a.gen})
+		} else {
+			s.kill(victim)
+			s.push(event{at: s.now + down, kind: evRevive, node: victim, gen: s.gen[victim-1]})
+		}
 	}
 	s.push(event{at: s.nextCrashDelay(), kind: evCrash})
 	return nil
