@@ -59,12 +59,12 @@ func TestLeaderCompletenessDetects(t *testing.T) {
 	put(t, &disks[0], 1, 1, []uint64{1}, "a")
 	n, d := v.afterSave(1, disks, 0, 1, 1) // committedAt = 1
 	wantName(t, n, d, "")
-	n, d = v.leaderComplete(2, &disks[1], 1) // aynı term: kapsam dışı
+	n, d = v.leaderComplete(2, &disks[1], 1, 0) // aynı term: kapsam dışı
 	wantName(t, n, d, "")
-	n, d = v.leaderComplete(2, &disks[1], 2)
+	n, d = v.leaderComplete(2, &disks[1], 2, 0)
 	wantName(t, n, d, "LeaderCompleteness")
 	put(t, &disks[1], 1, 0, []uint64{1}, "a")
-	n, d = v.leaderComplete(2, &disks[1], 2)
+	n, d = v.leaderComplete(2, &disks[1], 2, 0)
 	wantName(t, n, d, "")
 }
 
@@ -108,4 +108,28 @@ func TestLeadConsistencyDetects(t *testing.T) {
 	wantName(t, n, d, "")
 	n, d = v.check(3, raft.Status{ID: 3, Term: 2, State: raft.StateFollower, Lead: 2})
 	wantName(t, n, d, "LeadConsistency")
+}
+
+// Geç commit: term-2 lider seçildikten sonra eski term'de commit edilen yeni kayıt (from) denetlenir.
+func TestLeaderCompletenessLateCommitDetects(t *testing.T) {
+	v, disks := newInvariants(2), make([]memDisk, 2)
+	put(t, &disks[1], 1, 0, []uint64{1}, "a")
+	put(t, &disks[0], 1, 1, []uint64{1}, "a")
+	n, d := v.afterSave(1, disks, 0, 1, 1)
+	wantName(t, n, d, "")
+	put(t, &disks[0], 2, 2, []uint64{1}, "b") // eski lider (term 1) idx2'yi geç commit eder
+	n, d = v.afterSave(1, disks, 1, 1, 2)
+	wantName(t, n, d, "")
+	n, d = v.leaderComplete(2, &disks[1], 2, 1) // yalnız yeni kayıt: lider 2'de idx2 yok
+	wantName(t, n, d, "LeaderCompleteness")
+}
+
+func TestLeaderCompletenessDataDetects(t *testing.T) {
+	v, disks := newInvariants(2), make([]memDisk, 2)
+	put(t, &disks[0], 1, 1, []uint64{1}, "a")
+	n, d := v.afterSave(1, disks, 0, 1, 1)
+	wantName(t, n, d, "")
+	put(t, &disks[1], 1, 0, []uint64{1}, "z") // aynı term, farklı veri
+	n, d = v.leaderComplete(2, &disks[1], 2, 0)
+	wantName(t, n, d, "LeaderCompleteness")
 }

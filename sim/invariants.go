@@ -124,13 +124,15 @@ func (v *invariants) afterSave(id uint64, disks []memDisk, prevCommit, nodeTerm,
 	return "", ""
 }
 
-// leaderComplete I5: term'i T olan lider, committedAt<T her commit girdisini aynı term'le içermeli.
-func (v *invariants) leaderComplete(id uint64, d *memDisk, term uint64) (name, detail string) {
-	for i, c := range v.committed {
+// leaderComplete I5: term'i T olan lider, committedAt<T her commit girdisini aynı term ve
+// veriyle içermeli. from: denetime başlanacak commit kaydı (0: hepsi; geç commit için yeni kayıtlar).
+func (v *invariants) leaderComplete(id uint64, d *memDisk, term uint64, from int) (name, detail string) {
+	for i := from; i < len(v.committed); i++ {
+		c := v.committed[i]
 		if c.at >= term {
 			continue
 		}
-		if i >= len(d.entries) || d.entries[i].Term != c.term {
+		if i >= len(d.entries) || d.entries[i].Term != c.term || dataHash(d.entries[i].Data) != c.dh {
 			return "LeaderCompleteness", "leader " + u(id) + " term " + u(term) + " lacks committed index " + u(uint64(i)+1) + " term " + u(c.term)
 		}
 	}

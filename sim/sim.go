@@ -341,8 +341,12 @@ func (s *Sim) drain(id uint64) error {
 		if len(r.Entries) > 0 {
 			firstNew = r.Entries[0].Index
 		}
+		nCommitted := len(s.inv.committed)
 		if name, detail := s.inv.afterSave(id, s.disks, prevCommit, n.Status().Term, firstNew); name != "" {
 			return s.violate(id, n.Status().Term, name, detail)
+		}
+		if err := s.checkLateCommits(nCommitted); err != nil {
+			return err
 		}
 		if !pb.IsEmptyHardState(r.HardState) || len(r.Entries) > 0 {
 			ev := Event{Node: id, Kind: KindPersist, Term: r.HardState.Term, Vote: r.HardState.Vote, Commit: r.HardState.Commit}
@@ -412,7 +416,7 @@ func (s *Sim) observe(id uint64) error {
 		return s.violate(id, st.Term, name, detail)
 	}
 	if st.State == raft.StateLeader {
-		if name, detail := s.inv.leaderComplete(id, &s.disks[id-1], st.Term); name != "" {
+		if name, detail := s.inv.leaderComplete(id, &s.disks[id-1], st.Term, 0); name != "" {
 			return s.violate(id, st.Term, name, detail)
 		}
 	}
@@ -422,4 +426,24 @@ func (s *Sim) observe(id uint64) error {
 func (s *Sim) violate(id, term uint64, name, detail string) error {
 	s.emit(Event{Node: id, Kind: KindViolation, Term: term, Note: name + ": " + detail})
 	return &InvariantError{Name: name, TMs: s.now, Detail: detail}
+}
+
+// checkLateCommits I5 geç commit: from'dan sonra eklenen commit kayıtlarını, o an canlı
+// her lidere karşı denetler (seçimden sonra eski term'de commit edilen girdi).
+func (s *Sim) checkLateCommits(from int) error {
+	if len(s.inv.committed) == from {
+		return nil
+	}
+	for _, pid := range s.peers {
+		n := s.nodes[pid-1]
+		if n == nil {
+			continue
+		}
+		if st := n.Status(); st.State == raft.StateLeader {
+			if name, detail := s.inv.leaderComplete(pid, &s.disks[pid-1], st.Term, from); name != "" {
+				return s.violate(pid, st.Term, name, detail)
+			}
+		}
+	}
+	return nil
 }
