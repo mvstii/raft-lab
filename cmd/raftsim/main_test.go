@@ -122,7 +122,7 @@ func TestRunFaultsFlag(t *testing.T) {
 	}
 	def := line("-seed", "3")
 	all := line("-seed", "3", "-nodes", "5", "-faults", "all")
-	if all != line("-seed", "3", "-nodes", "5", "-faults", "kill,part,delay,drop,dup") {
+	if all != line("-seed", "3", "-nodes", "5", "-faults", "kill,part,delay,drop,dup,mid") {
 		t.Fatal("all != full list")
 	}
 	if all != line("-seed", "3", "-nodes", "5", "-faults", "all") {
@@ -145,5 +145,25 @@ func TestFaultConfigKillEqualsDefault(t *testing.T) {
 	got.DurationMs = want.DurationMs
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("faultConfig(kill) = %+v, want %+v", got, want)
+	}
+}
+
+// "mid" yalnız "kill" ile birlikte etkin; "all" ara-drain çökmesini gerçekten açar.
+func TestFaultConfigMidEnables(t *testing.T) {
+	want := sim.PersistCrashConfig(3).Faults.MidDrainPermille
+	if want == 0 {
+		t.Fatal("PersistCrashConfig MidDrainPermille = 0")
+	}
+	for _, c := range []struct {
+		sel  map[string]bool
+		want int64
+	}{
+		{map[string]bool{"kill": true, "mid": true}, want},
+		{map[string]bool{"mid": true}, 0},
+		{map[string]bool{"kill": true}, 0},
+	} {
+		if got := faultConfig(3, c.sel).Faults.MidDrainPermille; got != c.want {
+			t.Fatalf("faultConfig(%v).MidDrainPermille = %d, want %d", c.sel, got, c.want)
+		}
 	}
 }

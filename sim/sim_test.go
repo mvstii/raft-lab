@@ -149,6 +149,7 @@ func TestKilledNodeGetsNoMessage(t *testing.T) {
 
 func TestLiveNodeGetsMessage(t *testing.T) {
 	s, buf := newTestSim(t, noCrash(1))
+	s.inv.allowUnrecordedLead = true // elle enjekte edilen lidersiz heartbeat
 	s.push(event{at: 1, kind: evDeliver, node: 2, msg: hb(1, 2, 1)})
 	if err := s.RunUntil(100); err != nil {
 		t.Fatal(err)
@@ -252,6 +253,7 @@ func TestSmallClustersNoKills(t *testing.T) {
 
 func TestReviveKeepsDiskDropsMemory(t *testing.T) {
 	s, buf := newTestSim(t, noCrash(1))
+	s.inv.allowUnrecordedLead = true // elle enjekte edilen lidersiz heartbeat
 	s.push(event{at: 1, kind: evDeliver, node: 2, msg: hb(1, 2, 5)})
 	if err := s.RunUntil(100); err != nil {
 		t.Fatal(err)
@@ -461,7 +463,7 @@ func TestStaleReviveIgnoredAfterManualKillCycle(t *testing.T) {
 func TestGoldenHashSeed1(t *testing.T) {
 	// toolchain/platform kayması veya bilinçli iz formatı değişikliğinde güncellenir;
 	// güncelleme PR'da gerekçelendirilir. Linux CI'da geçmesi Windows ile eşitliği dolaylı kanıtlar.
-	const want = "f117f1394989feaa3ddc2d2285c9ea071270ec0af6a6897cf8dec12d6c6a85dc"
+	const want = "89f89bda0d46eef8c57f4e224a60e2b0e2562f0de72fc70fed1f0de0896486e3" // v=2: mesaj ID (K18)
 	r, err := Run(DefaultConfig(1), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -605,6 +607,28 @@ func TestProposalsCommitNoFaults(t *testing.T) {
 		for id := 1; id <= c.Nodes; id++ {
 			if applied[id] != applied[1] || applied[id] < ok {
 				t.Fatalf("seed %d: node %d applied %d (node1 %d), accepted %d", seed, id, applied[id], applied[1], ok)
+			}
+		}
+	}
+}
+
+// parseKinds türü uymayan satırları çözmez; bu test ilk 20 tohumda HER satırın geçerli JSON olduğunu denetler.
+func TestTraceEveryLineValidJSON(t *testing.T) {
+	t.Parallel()
+	n := *seeds
+	if n > 20 {
+		n = 20
+	}
+	for seed := uint64(1); seed <= uint64(n); seed++ {
+		for name, cfg := range map[string]Config{"default": DefaultConfig(seed), "chaos": ChaosConfig(seed), "figure8": Figure8Config(seed)} {
+			var buf bytes.Buffer
+			if _, err := Run(cfg, &buf); err != nil {
+				t.Fatalf("%s seed %d: %v", name, seed, err)
+			}
+			for i, line := range bytes.Split(bytes.TrimSuffix(buf.Bytes(), []byte("\n")), []byte("\n")) {
+				if !json.Valid(line) {
+					t.Fatalf("%s seed %d line %d invalid JSON: %q", name, seed, i+1, line)
+				}
 			}
 		}
 	}

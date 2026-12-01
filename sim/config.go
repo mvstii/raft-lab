@@ -34,6 +34,10 @@ type Faults struct {
 	DropPermille    int64 // mesaj düşürme olasılığı (‰)
 	DupPermille     int64 // mesaj kopyalama olasılığı (‰)
 	UntilMs         int64 // >0: bu andan sonra yeni hata yok, bölünme biter (0 → hiç durma)
+
+	// MidDrainPermille: bir çökmenin "silahlı" olup düğümü kalıcı kısmı dolu ilk Ready
+	// sırasında (Save/gönderim ortasında) öldürme olasılığı (‰). 0 → kapalı, akış çekilmez.
+	MidDrainPermille int64
 }
 
 // Workload istemci önerisi (Propose) takvimi. ProposeMeanMs=0 → kapalı.
@@ -99,6 +103,8 @@ func (c Config) Validate() error {
 		return errors.New("sim: Workload.UntilMs must be in [0,DurationMs]")
 	case c.Faults.MaxDown < 0 || c.Faults.MaxDown >= c.Nodes:
 		return errors.New("sim: MaxDown must be in [0,Nodes)")
+	case c.Faults.MidDrainPermille < 0 || c.Faults.MidDrainPermille > 1000:
+		return errors.New("sim: MidDrainPermille must be in [0,1000]")
 	}
 	return nil
 }
@@ -127,5 +133,12 @@ func Figure8Config(seed uint64) Config {
 	c.Faults.CrashMeanMs = 300
 	c.Faults.DownMinMs, c.Faults.DownMaxMs = 50, 500
 	c.Faults.MaxDown = 2
+	return c
+}
+
+// PersistCrashConfig Figure8Config + ara-drain çökmesi (K16): çökmelerin yarısı Save/gönderim ortasında.
+func PersistCrashConfig(seed uint64) Config {
+	c := Figure8Config(seed)
+	c.Faults.MidDrainPermille = 500
 	return c
 }

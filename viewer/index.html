@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>raft-lab iz görüntüleyici</title>
+<style>
+:root {
+  --bg: #ffffff;
+  --fg: #222222;
+  --muted: #777777;
+  --border: #cccccc;
+  --panel-bg: #f6f6f6;
+  --font: sans-serif;
+  --font-size: 13px;
+  --svg-font-size: 11px;
+  --gap: 8px;
+  --detail-w: 280px;
+  --role-leader: #8fd18f;
+  --role-candidate: #f2d27a;
+  --role-follower: #d9e4f2;
+  --role-dead: #bbbbbb;
+  --role-other: #eeeeee;
+  --arrow: #3366aa;
+  --arrow-dup: #aa6633;
+  --drop: #cc2222;
+  --kill: #cc2222;
+  --revive: #229922;
+  --violation: #cc00cc;
+  --selected: #ff8800;
+  --dim-opacity: 0.18;
+  --band-opacity: 0.9;
+}
+body { margin: var(--gap); background: var(--bg); color: var(--fg); font-family: var(--font); font-size: var(--font-size); }
+.bar { display: flex; flex-wrap: wrap; gap: var(--gap); align-items: center; margin-bottom: var(--gap); }
+.bar label { white-space: nowrap; }
+#drop { border: 2px dashed var(--border); padding: var(--gap); margin-bottom: var(--gap); color: var(--muted); }
+#drop.over { border-color: var(--selected); }
+#status { color: var(--muted); }
+#warn { color: var(--drop); }
+#filters { display: flex; flex-wrap: wrap; gap: var(--gap); }
+#main { display: flex; gap: var(--gap); align-items: flex-start; }
+#view { flex: 1; min-width: 0; border: 1px solid var(--border); }
+#view svg { width: 100%; display: block; }
+#detail { width: var(--detail-w); border: 1px solid var(--border); background: var(--panel-bg); padding: var(--gap); overflow-wrap: anywhere; }
+#detail table { border-collapse: collapse; }
+#detail td { padding: 1px 6px 1px 0; vertical-align: top; }
+#detail td:first-child { color: var(--muted); }
+svg text { font-size: var(--svg-font-size); fill: var(--fg); }
+.lane { stroke: var(--border); }
+.r-leader { fill: var(--role-leader); }
+.r-candidate { fill: var(--role-candidate); }
+.r-follower { fill: var(--role-follower); }
+.r-dead { fill: var(--role-dead); }
+.r-other { fill: var(--role-other); }
+.band { opacity: var(--band-opacity); stroke: var(--border); cursor: pointer; }
+.arrow { stroke: var(--arrow); fill: none; cursor: pointer; }
+.arrow.dup { stroke: var(--arrow-dup); stroke-dasharray: 4 3; }
+.arrow.sel { stroke: var(--selected); stroke-width: 3; }
+.dim { opacity: var(--dim-opacity); }
+.xmark { stroke: var(--drop); stroke-width: 2; cursor: pointer; fill: none; }
+.dot { fill: var(--arrow); cursor: pointer; }
+.dot.dup { fill: var(--arrow-dup); }
+.hit { fill: transparent; cursor: pointer; }
+.kill { stroke: var(--kill); stroke-width: 2; }
+svg text.killtxt { fill: var(--kill); }
+.revive { stroke: var(--revive); stroke-width: 2; }
+.viol { stroke: var(--violation); stroke-width: 2; }
+.selline { stroke: var(--selected); stroke-dasharray: 2 2; }
+</style>
+</head>
+<body>
+<div id="drop">Bir .jsonl iz dosyasını buraya bırakın veya seçin:
+  <input type="file" id="file" accept=".jsonl,.json,.txt,application/json">
+</div>
+<div id="status"></div>
+<div id="warn"></div>
+<div class="bar">
+  <button id="prev" type="button">Önceki olay</button>
+  <button id="next" type="button">Sonraki olay</button>
+  <button id="nextLeader" type="button">Sonraki lider değişimi</button>
+  <button id="jumpViol" type="button" disabled>İhlale git</button>
+  <label>Konum <input type="range" id="pos" min="0" max="1000" value="0"></label>
+  <label>Yakınlaştır <input type="range" id="zoom" min="0" max="100" value="0"></label>
+  <span id="range"></span>
+</div>
+<div class="bar"><span>Mesaj türleri (göster / soluk):</span><span id="filters"></span></div>
+<div id="main">
+  <div id="view"></div>
+  <div id="detail"><b>Olay ayrıntısı</b><div id="detailBody">Bir olay seçin.</div></div>
+</div>
+<script>
+"use strict";
+(function () {
+  var SVGNS = ["ht", "tp://www.w3.org/2000/svg"].join("");
+  var LABEL_W = 70, VIEW_W = 1200, RIGHT_PAD = 10, TOP = 30, LANE_H = 70, MAX_ARROWS = 2000;
+  var MAX_BYTES = 200 * 1024 * 1024;
+
+  var events = [], msgs = [], msgById = {}, nodes = 0, tmax = 1;
+  var segs = {}, leaderIdx = [], violIdx = -1, maxDur = 0;
+  var types = {}; // tip -> {show, dim}
+  var sel = -1, t0 = 0, w = 1;
+
+  function $(id) { return document.getElementById(id); }
+  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+  function svgEl(tag, attrs, text) {
+    var e = document.createElementNS(SVGNS, tag);
+    for (var k in attrs) e.setAttribute(k, String(attrs[k]));
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function onClick(el, i) { el.addEventListener("click", function () { select(i); }); }
+
+  // ---- yükleme ----
+  function parseText(text) {
+    var lines = text.split("\n"), evs = [], bad = 0, firstBad = 0;
+    for (var i = 0; i < lines.length; i++) {
+      var s = lines[i].trim();
+      if (s === "") continue;
+      var o = null;
+      try { o = JSON.parse(s); } catch (e) { o = null; }
+      if (o === null || typeof o !== "object" || Array.isArray(o) ||
+          typeof o.t_ms !== "number" || typeof o.kind !== "string") {
+        bad++; if (!firstBad) firstBad = i + 1; continue;
+      }
+      o._line = i + 1;
+      evs.push(o);
+    }
+    return { evs: evs, bad: bad, firstBad: firstBad };
+  }
+
+  function roleOf(ev) {
+    var m = /role=(\S+)/.exec(ev.note || "");
+    return m ? m[1] : "";
+  }
+  function midNote(ev) { var m = /(?:^|\s)mid=(\S+)/.exec(ev.note || ""); return m ? m[1] : ""; }
+
+  function load(text, name) {
+    var warn = [];
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+    var r = parseText(text);
+    reset();
+    events = r.evs;
+    if (r.bad) warn.push(r.bad + " bozuk satır atlandı (ilk: satır " + r.firstBad + ")");
+    if (events.length === 0) {
+      $("status").textContent = name + ": geçerli olay yok.";
+      $("warn").textContent = warn.join("; ");
+      render();
+      return;
+    }
+    events.sort(function (a, b) { return a.t_ms - b.t_ms; });
+    var start = null;
+    for (var i = 0; i < events.length; i++) if (events[i].kind === "start") { start = events[i]; break; }
+    if (!start || !/(?:^|\s)v=2(?:\s|$)/.test(start.note || "")) warn.push("iz sürümü v=2 değil (veya start yok); alanlar eksik olabilir");
+    index();
+    $("status").textContent = name + ": " + events.length + " olay, " + nodes + " düğüm, " + tmax + " ms";
+    $("warn").textContent = warn.join("; ");
+    t0 = 0; w = tmax;
+    $("zoom").value = 0; $("pos").value = 0;
+    $("jumpViol").disabled = violIdx < 0;
+    buildFilters();
+    clear($("detailBody")); $("detailBody").textContent = "Bir olay seçin.";
+    render();
+  }
+
+  function reset() {
+    events = []; msgs = []; msgById = {}; nodes = 0; tmax = 1; segs = {}; leaderIdx = []; violIdx = -1;
+    maxDur = 0; types = {}; sel = -1; t0 = 0; w = 1;
+    $("jumpViol").disabled = true;
+    clear($("filters"));
+  }
+
+  function index() {
+    tmax = Math.max(1, events[events.length - 1].t_ms);
+    var cur = {}; // düğüm -> açık dilim
+    var sm = /nodes=(\d+)/.exec(events[0].note || "");
+    if (sm) nodes = parseInt(sm[1], 10);
+    function open(n, t, role, term, ei) {
+      if (typeof n !== "number" || n < 1) return;
+      if (!segs[n]) segs[n] = [];
+      if (cur[n]) cur[n].t1 = t;
+      var c = { t0: t, t1: tmax, role: role, term: term, ei: ei };
+      segs[n].push(c); cur[n] = c;
+    }
+    for (var i = 0; i < events.length; i++) {
+      var e = events[i];
+      var ids = [e.node, e.from, e.to];
+      for (var k = 0; k < 3; k++) if (typeof ids[k] === "number" && ids[k] > nodes && ids[k] < 1000) nodes = ids[k];
+      if (e.kind === "state") {
+        open(e.node, e.t_ms, roleOf(e) || "other", e.term || 0, i);
+        if (roleOf(e) === "leader") leaderIdx.push(i);
+      } else if (e.kind === "kill") {
+        open(e.node, e.t_ms, "dead", 0, i);
+      } else if (e.kind === "revive") {
+        open(e.node, e.t_ms, "other", 0, i);
+      } else if (e.kind === "violation") {
+        if (violIdx < 0) violIdx = i;
+      } else if (e.kind === "send" || e.kind === "deliver" || e.kind === "drop") {
+        if (typeof e.id !== "number") continue;
+        var m = msgById[e.id];
+        if (!m) {
+          m = { id: e.id, send: -1, end: -1, type: e.msg || "?", from: e.from || 0, to: e.to || 0, dupOf: 0, t: e.t_ms };
+          msgById[e.id] = m; msgs.push(m);
+          if (!types[m.type]) types[m.type] = { show: true, dim: m.type === "MsgApp" };
+        }
+        if (e.kind === "send") {
+          m.send = i;
+          var dm = /dup=(\d+)/.exec(e.note || "");
+          if (dm) m.dupOf = parseInt(dm[1], 10);
+        } else {
+          m.end = i;
+        }
+      }
+    }
+    for (var j = 0; j < msgs.length; j++) {
+      var mm = msgs[j];
+      mm.t = mm.send >= 0 ? events[mm.send].t_ms : events[mm.end].t_ms;
+      if (mm.send >= 0 && mm.end >= 0) maxDur = Math.max(maxDur, events[mm.end].t_ms - mm.t);
+    }
+    msgs.sort(function (a, b) { return a.t - b.t; });
+  }
+
+  function buildFilters() {
+    var box = $("filters");
+    clear(box);
+    Object.keys(types).sort().forEach(function (t) {
+      var lab = document.createElement("label");
+      var c1 = document.createElement("input"); c1.type = "checkbox"; c1.checked = types[t].show;
+      c1.addEventListener("change", function () { types[t].show = c1.checked; render(); });
+      var c2 = document.createElement("input"); c2.type = "checkbox"; c2.checked = types[t].dim;
+      c2.addEventListener("change", function () { types[t].dim = c2.checked; render(); });
+      lab.appendChild(c1);
+      lab.appendChild(document.createTextNode(t + " "));
+      lab.appendChild(c2);
+      lab.appendChild(document.createTextNode("soluk"));
+      box.appendChild(lab);
+    });
+  }
+
+  // ---- yardımcılar ----
+  function lowerBound(t) { // ilk olay: t_ms >= t
+    var lo = 0, hi = events.length;
+    while (lo < hi) { var m = (lo + hi) >> 1; if (events[m].t_ms < t) lo = m + 1; else hi = m; }
+    return lo;
+  }
+  function lowerBoundMsg(t) {
+    var lo = 0, hi = msgs.length;
+    while (lo < hi) { var m = (lo + hi) >> 1; if (msgs[m].t < t) lo = m + 1; else hi = m; }
+    return lo;
+  }
+  function X(t) { return LABEL_W + (t - t0) / w * (VIEW_W - LABEL_W - RIGHT_PAD); }
+  function laneY(n) { return TOP + (n - 1) * LANE_H + LANE_H / 2; }
+  function clampT0() { t0 = Math.max(0, Math.min(t0, Math.max(0, tmax - w))); }
+  function widthFromZoom(z) { return Math.max(Math.min(5, tmax), tmax * Math.pow(10, -2.3 * z / 100)); }
+  function syncPos() { $("pos").value = tmax > w ? Math.round(t0 / (tmax - w) * 1000) : 0; }
+
+  // ---- çizim (yalnız görünür pencere) ----
+  function render() {
+    var view = $("view");
+    clear(view);
+    if (events.length === 0) { $("range").textContent = ""; return; }
+    clampT0();
+    var t1 = t0 + w;
+    $("range").textContent = Math.round(t0) + " - " + Math.round(t1) + " ms / " + tmax;
+    var H = TOP + nodes * LANE_H + 10;
+    var svg = svgEl("svg", { viewBox: "0 0 " + VIEW_W + " " + H });
+    var n, i;
+    var stepT = Math.pow(10, Math.floor(Math.log(w / 6) / Math.LN10));
+    if (!isFinite(stepT) || stepT <= 0) stepT = 1;
+    for (var tk = Math.ceil(t0 / stepT) * stepT; tk <= t1; tk += stepT) {
+      svg.appendChild(svgEl("line", { x1: X(tk), y1: TOP - 6, x2: X(tk), y2: TOP - 2, class: "lane" }));
+      svg.appendChild(svgEl("text", { x: X(tk), y: TOP - 10, "text-anchor": "middle" }, String(Math.round(tk))));
+    }
+    // düğüm şeritleri ve rol/term bantları
+    for (n = 1; n <= nodes; n++) {
+      var y = laneY(n);
+      svg.appendChild(svgEl("text", { x: 4, y: y + 4 }, "düğüm " + n));
+      svg.appendChild(svgEl("line", { x1: LABEL_W, y1: y, x2: VIEW_W - RIGHT_PAD, y2: y, class: "lane" }));
+      var ss = segs[n] || [];
+      for (i = 0; i < ss.length; i++) {
+        var s = ss[i];
+        if (s.t1 < t0 || s.t0 > t1) continue;
+        var xa = Math.max(X(s.t0), LABEL_W), xb = Math.min(X(s.t1), VIEW_W - RIGHT_PAD);
+        var known = /^(leader|candidate|follower|dead)$/.test(s.role);
+        var band = svgEl("rect", { x: xa, y: y - 33, width: Math.max(1, xb - xa), height: 22, class: "band r-" + (known ? s.role : "other") });
+        onClick(band, s.ei);
+        svg.appendChild(band);
+        if (xb - xa > 44) {
+          var label = s.role === "dead" ? "ölü" : (s.role.charAt(0).toUpperCase() + " t" + s.term);
+          svg.appendChild(svgEl("text", { x: xa + 3, y: y - 18 }, label));
+        }
+      }
+    }
+    // kill / revive / ihlal işaretleri
+    var lo = lowerBound(t0), hi = lowerBound(t1 + 0.001);
+    for (i = lo; i < hi; i++) {
+      var e = events[i];
+      var x = X(e.t_ms);
+      if (e.kind === "kill" || e.kind === "revive") {
+        var yy = laneY(e.node);
+        svg.appendChild(svgEl("line", { x1: x, y1: yy - 34, x2: x, y2: yy + 12, class: e.kind }));
+        var hit = svgEl("rect", { x: x - 4, y: yy - 34, width: 8, height: 46, class: "hit" });
+        onClick(hit, i);
+        svg.appendChild(hit);
+        var lbl = e.kind === "kill" ? "kill" + (midNote(e) ? " mid=" + midNote(e) : "") : "revive";
+        svg.appendChild(svgEl("text", { x: x + 3, y: yy + 22, class: e.kind === "kill" ? "killtxt" : "" }, lbl));
+      } else if (e.kind === "violation") {
+        svg.appendChild(svgEl("line", { x1: x, y1: TOP, x2: x, y2: H - 4, class: "viol" }));
+        var vh = svgEl("rect", { x: x - 4, y: TOP, width: 8, height: H - TOP, class: "hit" });
+        onClick(vh, i);
+        svg.appendChild(vh);
+        svg.appendChild(svgEl("text", { x: x + 3, y: TOP + 10 }, "ihlal"));
+      }
+    }
+    // mesaj okları
+    var drawn = 0, capped = false;
+    var selMsgId = sel >= 0 ? events[sel].id : 0;
+    for (i = lowerBoundMsg(t0 - maxDur - 1); i < msgs.length; i++) {
+      var m = msgs[i];
+      if (m.t > t1) break;
+      var tEnd = m.end >= 0 ? events[m.end].t_ms : m.t;
+      if (tEnd < t0) continue;
+      var ty = types[m.type];
+      if (ty && !ty.show) continue;
+      if (drawn >= MAX_ARROWS) { capped = true; break; }
+      drawn++;
+      var g = svgEl("g", { class: ty && ty.dim ? "dim" : "" });
+      var dupc = m.dupOf ? " dup" : "";
+      var yTo = laneY(m.to || m.from), yFrom = laneY(m.from || m.to);
+      if (m.send >= 0 && m.end >= 0) {
+        var isSel = selMsgId && m.id === selMsgId;
+        var ln = svgEl("line", { x1: X(m.t), y1: yFrom, x2: X(tEnd), y2: yTo, class: "arrow" + dupc + (isSel ? " sel" : "") });
+        onClick(ln, m.send);
+        g.appendChild(ln);
+        if (events[m.end].kind === "drop") {
+          var dx = X(tEnd), d = 5;
+          var xm = svgEl("path", { d: "M" + (dx - d) + " " + (yTo - d) + "L" + (dx + d) + " " + (yTo + d) + "M" + (dx - d) + " " + (yTo + d) + "L" + (dx + d) + " " + (yTo - d), class: "xmark" });
+          onClick(xm, m.end);
+          g.appendChild(xm);
+        }
+      } else {
+        // eşsiz send veya deliver/drop: oksuz nokta
+        var dot = svgEl("circle", { cx: X(m.t), cy: m.send >= 0 ? yFrom : yTo, r: 3, class: "dot" + dupc });
+        onClick(dot, m.send >= 0 ? m.send : m.end);
+        g.appendChild(dot);
+      }
+      svg.appendChild(g);
+    }
+    if (capped) svg.appendChild(svgEl("text", { x: LABEL_W, y: H - 2 }, "çok fazla ok; yakınlaştırın (" + MAX_ARROWS + " çizildi)"));
+    if (sel >= 0) {
+      var st = events[sel].t_ms;
+      if (st >= t0 && st <= t1) svg.appendChild(svgEl("line", { x1: X(st), y1: TOP, x2: X(st), y2: H - 4, class: "selline" }));
+    }
+    view.appendChild(svg);
+  }
+
+  // ---- seçim / gezinme ----
+  function showDetail(ev) {
+    var body = $("detailBody");
+    clear(body);
+    var tbl = document.createElement("table");
+    function row(k, v) {
+      var tr = document.createElement("tr"), a = document.createElement("td"), b = document.createElement("td");
+      a.textContent = k; b.textContent = String(v);
+      tr.appendChild(a); tr.appendChild(b); tbl.appendChild(tr);
+    }
+    row("satır", ev._line);
+    Object.keys(ev).forEach(function (k) {
+      if (k !== "_line") row(k, typeof ev[k] === "object" ? JSON.stringify(ev[k]) : ev[k]);
+    });
+    if (typeof ev.id === "number" && msgById[ev.id]) {
+      var m = msgById[ev.id];
+      row("send satırı", m.send >= 0 ? events[m.send]._line : "yok");
+      row("deliver/drop satırı", m.end >= 0 ? events[m.end]._line : "yok");
+    }
+    body.appendChild(tbl);
+  }
+  function select(i) {
+    if (i < 0 || i >= events.length) return;
+    sel = i;
+    var t = events[i].t_ms;
+    if (t < t0 || t > t0 + w) t0 = t - w / 2;
+    clampT0();
+    syncPos();
+    showDetail(events[i]);
+    render();
+  }
+  function hidden(ev) { var t = types[ev.msg]; return !!(ev.msg && t && !t.show); }
+  function step(dir) {
+    if (events.length === 0) return;
+    var i = sel < 0 ? (dir > 0 ? -1 : events.length) : sel;
+    do { i += dir; } while (i >= 0 && i < events.length && hidden(events[i]));
+    if (i >= 0 && i < events.length) select(i);
+  }
+  function nextLeader() {
+    for (var k = 0; k < leaderIdx.length; k++) if (leaderIdx[k] > sel) { select(leaderIdx[k]); return; }
+    $("warn").textContent = "sonraki lider değişimi yok";
+  }
+
+  // ---- bağlama ----
+  function readFile(f) {
+    if (!f) return;
+    if (f.size > MAX_BYTES) { $("warn").textContent = "dosya çok büyük (" + f.size + " bayt); atlandı"; return; }
+    var fr = new FileReader();
+    fr.onload = function () { load(String(fr.result), f.name); };
+    fr.onerror = function () { $("warn").textContent = "dosya okunamadı"; };
+    fr.readAsText(f);
+  }
+  $("file").addEventListener("change", function (e) { readFile(e.target.files[0]); });
+  var body = document.body;
+  body.addEventListener("dragover", function (e) { e.preventDefault(); $("drop").className = "over"; });
+  body.addEventListener("dragleave", function () { $("drop").className = ""; });
+  body.addEventListener("drop", function (e) {
+    e.preventDefault(); $("drop").className = "";
+    if (e.dataTransfer && e.dataTransfer.files.length) readFile(e.dataTransfer.files[0]);
+  });
+  $("prev").addEventListener("click", function () { step(-1); });
+  $("next").addEventListener("click", function () { step(1); });
+  $("nextLeader").addEventListener("click", nextLeader);
+  $("jumpViol").addEventListener("click", function () { if (violIdx >= 0) select(violIdx); });
+  $("pos").addEventListener("input", function () {
+    t0 = $("pos").value / 1000 * Math.max(0, tmax - w);
+    render();
+  });
+  $("zoom").addEventListener("input", function () {
+    var c = t0 + w / 2;
+    w = widthFromZoom(Number($("zoom").value));
+    t0 = c - w / 2;
+    clampT0();
+    syncPos();
+    render();
+  });
+  $("status").textContent = "Dosya seçilmedi.";
+})();
+</script>
+</body>
+</html>

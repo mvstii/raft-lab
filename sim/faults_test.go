@@ -98,7 +98,7 @@ func TestDropAndDupDeterministic(t *testing.T) {
 		if e.Kind == KindDrop && e.Note == "loss" {
 			loss++
 		}
-		if e.Kind == KindSend && e.Note == "dup" {
+		if e.Kind == KindSend && strings.HasPrefix(e.Note, "dup=") {
 			dup++
 		}
 	}
@@ -165,7 +165,7 @@ func TestFaultStreamsIndependent(t *testing.T) {
 func TestReorderHappens(t *testing.T) {
 	s, _ := newTestSim(t, noCrash(1))
 	for i := uint64(1); i <= 200; i++ {
-		s.route(pb.Message{Type: pb.MsgHeartbeat, From: 1, To: 2, Term: 1, Index: i})
+		s.route(pb.Message{Type: pb.MsgHeartbeat, From: 1, To: 2, Term: 1, Index: i}, 0)
 	}
 	var order []uint64
 	for len(s.q) > 0 {
@@ -194,7 +194,7 @@ func TestSpikeDelays(t *testing.T) {
 	c.Net.SpikeMaxMs = 200
 	s, _ := newTestSim(t, c)
 	for i := uint64(1); i <= 100; i++ {
-		s.route(pb.Message{Type: pb.MsgHeartbeat, From: 1, To: 2, Term: 1, Index: i})
+		s.route(pb.Message{Type: pb.MsgHeartbeat, From: 1, To: 2, Term: 1, Index: i}, 0)
 	}
 	maxAt := int64(0)
 	for len(s.q) > 0 {

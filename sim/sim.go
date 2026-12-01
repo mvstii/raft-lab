@@ -11,6 +11,7 @@ import (
 
 	"github.com/mvstii/raft-lab/raft"
 	pb "github.com/mvstii/raft-lab/raft/raftpb"
+	"github.com/mvstii/raft-lab/storage"
 )
 
 const (
@@ -22,6 +23,7 @@ const (
 	netStream     = 0x6e6574     // "net"
 	raftStream    = 0x72616674   // "raft"
 	workStream    = 0x776f726b   // "work"
+	drainStream   = 0x6472616e   // "dran"
 )
 
 // Result bir koşunun özeti. Events iz satırı sayısıdır.
@@ -51,6 +53,7 @@ type Sim struct {
 	tw       *TraceWriter
 	now      int64
 	seq      uint64
+	msgN     uint64 // K18: yönlendirilen her mesaj kopyası için benzersiz kimlik
 	q        eventQueue
 	faultRng *rand.Rand
 	netRng   *rand.Rand
@@ -58,8 +61,10 @@ type Sim struct {
 	lossRng  *rand.Rand
 	spikeRng *rand.Rand
 	workRng  *rand.Rand
-	propN    uint64 // öneri deneme sayacı (Data = p<propN>)
-	part     []bool // aktif bölünmede azınlık tarafı (indeks id-1); nil → yok
+	drainRng *rand.Rand
+	armed    []armState // K16: silahlı (ara-drain çökecek) düğümler
+	propN    uint64     // öneri deneme sayacı (Data = p<propN>)
+	part     []bool     // aktif bölünmede azınlık tarafı (indeks id-1); nil → yok
 	peers    []uint64
 	nodes    []raft.Node // ölü düğüm nil
 	disks    []memDisk
@@ -69,7 +74,11 @@ type Sim struct {
 	inv      *invariants
 	leaderMs int64 // ilk lider anı; -1: yok
 	closed   bool
-	err      error // ilk iz yazım hatası
+	shadow   []storage.Store // yalnız testler: her Save yansıtılır, revive'da Load karşılaştırılır
+	shadowN  int             // yalnız testler: yapılan gölge karşılaştırması sayısı
+	err      error           // ilk iz yazım hatası
+
+	sendBeforeSave bool // yalnız testler: drain mesajları Save'den önce yollar (I10 mutasyonu)
 }
 
 // New simülatörü kurur ve start olayını yazar. trace nil olabilir (yalnız hash).
@@ -89,6 +98,8 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 		lossRng:  newStream(cfg.Seed, lossStream),
 		spikeRng: newStream(cfg.Seed, spikeStream),
 		workRng:  newStream(cfg.Seed, workStream),
+		drainRng: newStream(cfg.Seed, drainStream),
+		armed:    make([]armState, cfg.Nodes),
 		nodes:    make([]raft.Node, cfg.Nodes),
 		disks:    make([]memDisk, cfg.Nodes),
 		ticks:    make([]uint64, cfg.Nodes),
@@ -100,7 +111,7 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 	for id := uint64(1); id <= uint64(cfg.Nodes); id++ {
 		s.peers = append(s.peers, id)
 	}
-	s.emit(Event{Kind: KindStart, Note: "v=1 nodes=" + strconv.Itoa(cfg.Nodes) +
+	s.emit(Event{Kind: KindStart, Note: "v=2 nodes=" + strconv.Itoa(cfg.Nodes) +
 		" duration_ms=" + strconv.FormatInt(cfg.DurationMs, 10)})
 	for _, id := range s.peers {
 		n, err := s.newIncarnation(id)
@@ -158,7 +169,11 @@ func (s *Sim) push(e event) {
 
 func (s *Sim) newIncarnation(id uint64) (raft.Node, error) {
 	d := &s.disks[id-1]
+	if err := s.shadowCheck(id); err != nil {
+		return nil, err
+	}
 	s.inv.resetApply(id)
+	s.inv.resetMem(id, d.hs)
 	return s.cfg.NewNode(raft.Config{
 		ID:            id,
 		Peers:         s.peers,
@@ -192,10 +207,13 @@ func (s *Sim) Kill(id uint64) error {
 	return s.err
 }
 
-func (s *Sim) kill(id uint64) {
+func (s *Sim) kill(id uint64) { s.killNote(id, "") }
+
+func (s *Sim) killNote(id uint64, note string) {
 	s.nodes[id-1] = nil
 	s.gen[id-1]++
-	s.emit(Event{Node: id, Kind: KindKill})
+	s.armed[id-1] = armState{}
+	s.emit(Event{Node: id, Kind: KindKill, Note: note})
 }
 
 // Revive düğümü diskteki durumdan yeni bir enkarnasyon olarak diriltir.
@@ -280,7 +298,7 @@ func (s *Sim) handle(e event) error {
 		}
 		s.push(event{at: s.now + tickMs, kind: evTick})
 	case evDeliver:
-		return s.deliver(e.msg)
+		return s.deliver(e.msg, e.mid)
 	case evCrash:
 		return s.crash()
 	case evPartition:
@@ -289,6 +307,8 @@ func (s *Sim) handle(e event) error {
 		s.heal()
 	case evPropose:
 		return s.propose()
+	case evArmKill:
+		return s.armTimeout(e)
 	case evRevive:
 		if s.nodes[e.node-1] != nil || s.gen[e.node-1] != e.gen {
 			return nil // elle diriltildi ya da arada yeniden öldürüldü (başka ölümün olayı)
@@ -298,21 +318,21 @@ func (s *Sim) handle(e event) error {
 	return nil
 }
 
-func (s *Sim) deliver(m pb.Message) error {
+func (s *Sim) deliver(m pb.Message, mid uint64) error {
 	if m.To == 0 || m.To > uint64(s.cfg.Nodes) || m.To == m.From {
-		s.emit(Event{Node: m.To, Kind: KindDrop, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "bad_to"})
+		s.emit(Event{Node: m.To, Kind: KindDrop, ID: mid, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "bad_to"})
 		return nil
 	}
 	if s.partitioned(m.From, m.To) {
-		s.emit(Event{Node: m.To, Kind: KindDrop, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "partition"})
+		s.emit(Event{Node: m.To, Kind: KindDrop, ID: mid, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "partition"})
 		return nil
 	}
 	n := s.nodes[m.To-1]
 	if n == nil {
-		s.emit(Event{Node: m.To, Kind: KindDrop, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "dead"})
+		s.emit(Event{Node: m.To, Kind: KindDrop, ID: mid, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "dead"})
 		return nil
 	}
-	s.emit(Event{Node: m.To, Kind: KindDeliver, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: m.Index, Commit: m.Commit})
+	s.emit(Event{Node: m.To, Kind: KindDeliver, ID: mid, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: m.Index, Commit: m.Commit})
 	if err := n.Step(m); err != nil {
 		s.emit(Event{Node: m.To, Kind: KindStepErr, From: m.From, To: m.To, Msg: m.Type.String(), Note: err.Error()})
 	}
@@ -333,8 +353,28 @@ func (s *Sim) drain(id uint64) error {
 		if i > maxDrainLoops {
 			return errors.New("sim: ready did not converge")
 		}
+		if s.sendBeforeSave {
+			if err := s.sendAll(id, n, r.Messages); err != nil {
+				return err
+			}
+		}
+		midPoint := -1 // K16: bu Ready'de ara-drain çökmesi noktası (-1: yok)
+		if a := s.armed[id-1]; a.on && (!pb.IsEmptyHardState(r.HardState) || len(r.Entries) > 0) {
+			if s.faultsActive() {
+				midPoint = a.point
+			} else {
+				s.armed[id-1] = armState{} // hatalar bitti: silah iptal
+			}
+		}
+		if midPoint == 0 {
+			s.killArmed(id, "mid=save") // Ready'den hiçbir şey kalıcı olmaz
+			return nil
+		}
 		prevCommit := s.disks[id-1].hs.Commit
-		if err := s.disks[id-1].Save(r); err != nil {
+		if err := s.disks[id-1].Save(r.HardState, r.Entries); err != nil {
+			return err
+		}
+		if err := s.shadowSave(id, r); err != nil {
 			return err
 		}
 		var firstNew uint64
@@ -356,9 +396,22 @@ func (s *Sim) drain(id uint64) error {
 			}
 			s.emit(ev)
 		}
-		for _, m := range r.Messages {
-			s.emit(Event{Node: id, Kind: KindSend, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: m.Index, Commit: m.Commit})
-			s.route(m)
+		if midPoint == 1 {
+			s.killArmed(id, "mid=send") // kalıcı, ama hiçbir mesaj gitmedi
+			return nil
+		}
+		if midPoint == 2 {
+			k := min(s.armed[id-1].k, len(r.Messages))
+			if err := s.sendAll(id, n, r.Messages[:k]); err != nil {
+				return err
+			}
+			s.killArmed(id, "mid=sendk="+strconv.Itoa(k))
+			return nil
+		}
+		if !s.sendBeforeSave {
+			if err := s.sendAll(id, n, r.Messages); err != nil {
+				return err
+			}
 		}
 		for _, e := range r.Committed {
 			s.emit(Event{Node: id, Kind: KindApply, Term: e.Term, Index: e.Index})
@@ -370,21 +423,46 @@ func (s *Sim) drain(id uint64) error {
 	}
 }
 
+// sendAll mesajları yollar; her biri yönlendirilmeden önce göndericinin diskine
+// karşı I10 PersistBeforeSend ile denetlenir.
+func (s *Sim) sendAll(id uint64, n raft.Node, msgs []pb.Message) error {
+	for _, m := range msgs {
+		if detail := s.inv.persistBeforeSend(&s.disks[id-1], m); detail != "" {
+			return s.violate(id, n.Status().Term, "PersistBeforeSend", detail)
+		}
+		s.msgN++
+		mid := s.msgN
+		s.emit(Event{Node: id, Kind: KindSend, ID: mid, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: m.Index, Commit: m.Commit})
+		s.route(m, mid)
+	}
+	return nil
+}
+
 func (s *Sim) crash() error {
 	if !s.faultsActive() {
 		return nil // UntilMs sonrası yeni çökme ve yeniden planlama yok
 	}
 	var live []uint64
 	for _, id := range s.peers {
-		if s.nodes[id-1] != nil {
+		if s.nodes[id-1] != nil && !s.armed[id-1].on { // silahlı = kapalı sayılır (MaxDown)
 			live = append(live, id)
 		}
 	}
 	if s.cfg.Nodes-len(live) < s.cfg.Faults.MaxDown {
 		victim := live[s.faultRng.IntN(len(live))]
-		s.kill(victim)
 		f := s.cfg.Faults
-		s.push(event{at: s.now + s.randRange(s.faultRng, f.DownMinMs, f.DownMaxMs), kind: evRevive, node: victim, gen: s.gen[victim-1]})
+		down := s.randRange(s.faultRng, f.DownMinMs, f.DownMaxMs)
+		if f.MidDrainPermille > 0 && s.drainRng.Int64N(1000) < f.MidDrainPermille {
+			a := armState{on: true, point: s.drainRng.IntN(3), down: down, gen: s.gen[victim-1]}
+			if a.point == 2 {
+				a.k = 1 + s.drainRng.IntN(3)
+			}
+			s.armed[victim-1] = a
+			s.push(event{at: s.now + armWindowMs, kind: evArmKill, node: victim, gen: a.gen})
+		} else {
+			s.kill(victim)
+			s.push(event{at: s.now + down, kind: evRevive, node: victim, gen: s.gen[victim-1]})
+		}
 	}
 	s.push(event{at: s.nextCrashDelay(), kind: evCrash})
 	return nil

@@ -25,7 +25,7 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 | H1 | İskelet, Node arayüzü, simülatör, JSONL iz | — | ✅ PR #1, #2 birleşti |
 | H2 | Lider seçimi (3A), hata menüsü | v0.1-secim | ✅ PR #3, etiket v0.1-secim |
 | H3 | Log çoğaltma (3B), Şekil 8 testi | v0.2-kayit | ✅ PR #4, etiket v0.2-kayit |
-| H4 | Kalıcılık (3C, bbolt) + iz görüntüleyici | — | ☐ |
+| H4 | Kalıcılık (3C, bbolt) + iz görüntüleyici | — | ✅ PR #6 (README/görüntüleyici tasarımı açık) |
 | H5 | Snapshot (3D), 5 bug bayrağı, gecelik 10k | — | ☐ |
 | H6 | KV + porcupine (MVP sonu) | — | ☐ |
 | H7 | gRPC, synctest, WSL2 netem, ReadIndex | — | ☐ |
@@ -44,6 +44,7 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 | Düğüm sözleşmesi (H2) | 2026-12-01 | — | `Status() Status` ve zorunlu `Config.Rand` eklendi (K1/K3); testler önce yazıldı |
 | Kodlama modeli | 2026-11-30 | — | Kod üretimi `@implementer-sonnet` ile; ana model planlar/denetler |
 | Log çoğaltma (H3, K7-K12) | 2026-12-01 | — | K7 lider no-op ekler, boş Propose red; K8 kalp atışı = MsgApp (+resp); K9 conflict-term hızlı geri sarma; K10 tek log + stabled/applied; K11 yeniden başlatmada Committed baştan oynatılır; K12 bozuk MsgApp yanıtsız yok sayılır (ayrıntı SPEC H3) |
+| Kalıcılık + iz (H4, K13-K20) | 2026-12-01 | — | K13 `storage.Store` (Save/Load/Close) + uyum paketi; K14 bbolt (meta/entries, tek tx); K15 yırtık yazma yok (tx atomik); K16 ara-drain çökmesi (kendi RNG akışı, ‰=0 → hash aynı); K17 I10 PersistBeforeSend + I2/I3 disk tabanı (disk tarafı TermMonotonic/VoteOnce); K18 iz mesaj ID (v=2, dup yeni ID + `dup=<asıl>`); K19 bayt-özdeş hızlı kodlayıcı (fuzz); K20 tek dosya görüntüleyici (CSP, innerHTML yok) |
 | Test süresi bütçesi (H3) | 2026-12-01 | HT=2 (V2/R2) | HT=2 YOK: darboğaz iz JSON kodlaması; tohum döngüleri `t.Parallel`, gate ~61 sn (Win). İz yazıcı hızlandırma (bayt-özdeş) → H4 |
 
 ## Plandaki tutarsızlıklar (bilinçli seçimler)
@@ -59,3 +60,5 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 - 2026-12-01 (2): H2 birleşti (PR #3), etiket `v0.1-secim`. H3 `feat/hafta3-kayit`: SPEC (conflict-term geri sarma plan s.6 gereği kapsamda), çekirdek adım 1-6 commit'li (520eb1b; Şekil 8 testi mutasyonla doğrulandı; golden `1c705337`). Oturum kapanırken sim adımları 7-10 implementer-sonnet'te sürüyordu → sonraki oturum: `git log 520eb1b..` + `git status` ile ne kaldığını gör, yarım işi bitir; sonra reviewer-guard → PR → `v0.2-kayit`.
 - 2026-12-01 (3): H3 adım 7-10 commit'li (f233a3e invariant'lar, b7ecf0f iş yükü — altın hash `f117f139…`, c94f4c7 chaos). 1000 tohum LogSafety/Figure8/CommitAfterHeal: 0 ihlal. Commit gecikmesi p50/p99: chaos 21/275 ms, figure8 22/243 ms. CI'a `-timeout 20m`. Açık: README "Hafta 3" (gecikme), gate 60 sn hedefi ~1 sn aşıyor (H4 iz yazıcı), Linux CI/-race teyidi. Sıradaki: reviewer-guard → PR → `v0.2-kayit`.
 - 2026-12-01 (4): H3 birleşti (PR #4, merge 414292e), etiket `v0.2-kayit`. reviewer-guard: kritik yok; LeaderCompleteness geç commit + veri hash eklendi. İlk CI kırıldı (`cmd/raftsim` kill==Default; iş yükü artık seçimden bağımsız varsayılan) → pre-commit `go test ./...` + `./sim -seeds=200` oldu. Ertelenen (H4 başı): runLogSafety tohum başına commit şartı + p99 sınırı, LeadConsistency kayıtsız term atlamasını test bayrağına bağla, workload bölünme varsayımını SPEC'e yaz, MaxDown testinde JSON geçerlilik, CI süresi ölçümü, iz yazıcı hızlandırma (gate ~60 sn). Sıradaki: H4 SPEC (kalıcılık 3C bbolt + iz görüntüleyici) `plan_03_raft.pdf`'ten.
+- 2026-12-01 (5): H4 adım 1-9 `feat/hafta4-kalicilik`'te (PR #5 dalı üstüne yığılı; #5 birleşince taban main). PersistCrash 1000 tohum: 0 ihlal, p50/p99 22/237 ms; gate ~28 sn (Win); altın hash `89f89bda…` (v=2). `raftsim -faults mid` etkisizdi → düzeltildi + test. Açık: görüntüleyici tarayıcıda denenmedi (kullanıcı) → sonra tasarım turu (yalnız `:root` bloğu); README "Hafta 4" taslak + 30 sn kayıt (kullanıcı); viewer testi raftsim kill ayarını kopyalıyor (kayma riski); -race/bbolt kilit Linux teyidi. Sıradaki: reviewer-guard → PR → birleştir.
+- 2026-12-02: PR #5 ve #6 birleşti (H4 kod tamam). reviewer-guard düzeltmeleri 8da415b (I10 MsgVote, disk oy silme, mid nokta kapsamı, bolt Save/Load doğrulaması); fuzz 5 dk temiz; Linux CI -race yeşil. Kullanıcıda: görüntüleyiciyi tarayıcıda dene → tasarım turu (yalnız `:root`), README "Hafta 3/4" metinleri + 30 sn kayıt. Sonra: H5 SPEC (snapshot 3D, 5 bug bayrağı, gecelik 10k) `plan_03_raft.pdf`'ten.

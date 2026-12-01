@@ -13,9 +13,7 @@ func put(t *testing.T, d *memDisk, from, commit uint64, terms []uint64, data ...
 	for i, tm := range terms {
 		r.Entries = append(r.Entries, raft.Entry{Term: tm, Index: from + uint64(i), Data: []byte(data[i])})
 	}
-	if err := d.Save(r); err != nil {
-		t.Fatal(err)
-	}
+	d.apply(r.HardState, r.Entries) // bilerek doğrulamasız: bozuk durum kurar
 }
 
 func wantName(t *testing.T, got, detail, want string) {
@@ -108,6 +106,17 @@ func TestLeadConsistencyDetects(t *testing.T) {
 	wantName(t, n, d, "")
 	n, d = v.check(3, raft.Status{ID: 3, Term: 2, State: raft.StateFollower, Lead: 2})
 	wantName(t, n, d, "LeadConsistency")
+}
+
+func TestLeadConsistencyUnrecordedDetects(t *testing.T) {
+	st := raft.Status{ID: 2, Term: 2, State: raft.StateFollower, Lead: 1}
+	v := newInvariants(3)
+	n, d := v.check(2, st)
+	wantName(t, n, d, "LeadConsistency")
+	v = newInvariants(3)
+	v.allowUnrecordedLead = true
+	n, d = v.check(2, st)
+	wantName(t, n, d, "")
 }
 
 // Geç commit: term-2 lider seçildikten sonra eski term'de commit edilen yeni kayıt (from) denetlenir.
