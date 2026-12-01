@@ -114,8 +114,9 @@ func faultConfig(seed uint64, sel map[string]bool) sim.Config {
 	if !sel["dup"] {
 		c.Faults.DupPermille = 0
 	}
-	if !sel["mid"] || !sel["kill"] {
-		c.Faults.MidDrainPermille = 0
+	c.Faults.MidDrainPermille = 0 // ChaosConfig'te yok; yalnız mid+kill seçiliyse PersistCrash değeri
+	if sel["mid"] && sel["kill"] {
+		c.Faults.MidDrainPermille = sim.PersistCrashConfig(seed).Faults.MidDrainPermille
 	}
 	return c
 }
