@@ -17,6 +17,7 @@ func percentile(sorted []int64, p int) int64 {
 }
 
 func TestElectionSafetyChaosSeeds(t *testing.T) {
+	t.Parallel()
 	for seed := uint64(1); seed <= uint64(*seeds); seed++ {
 		if _, err := Run(ChaosConfig(seed), nil); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -50,6 +51,7 @@ func firstLeaderMs(evs []Event) int64 {
 }
 
 func TestLivenessNoFaults(t *testing.T) {
+	t.Parallel()
 	var sum int64
 	var all []int64
 	for seed := uint64(1); seed <= uint64(*seeds); seed++ {
@@ -75,6 +77,7 @@ func TestLivenessNoFaults(t *testing.T) {
 }
 
 func TestLivenessAfterHeal(t *testing.T) {
+	t.Parallel()
 	for seed := uint64(1); seed <= uint64(*seeds); seed++ {
 		c := ChaosConfig(seed)
 		c.Faults.UntilMs = 6000
@@ -118,6 +121,7 @@ func leaderOf(s *Sim) (id uint64, term uint64) {
 }
 
 func TestFailoverLatency(t *testing.T) {
+	t.Parallel()
 	var all []int64
 	var sum int64
 	for seed := uint64(1); seed <= uint64(*seeds); seed++ {
@@ -154,5 +158,96 @@ func TestFailoverLatency(t *testing.T) {
 	t.Logf("failover ms: avg=%d p50=%d p99=%d (seeds=%d)", avg, percentile(all, 50), percentile(all, 99), len(all))
 	if avg >= 1000 {
 		t.Fatalf("average failover %d ms >= 1000", avg)
+	}
+}
+
+// commitLatencies: lider "propose ok" -> aynı düğümde aynı (index, term) apply; arada
+// o düğüm ölürse (yeniden oynatma) örnek atılır.
+func commitLatencies(evs []Event) []int64 {
+	type key struct{ node, index, term uint64 }
+	pending := map[key]int64{}
+	var out []int64
+	for _, e := range evs {
+		switch e.Kind {
+		case KindPropose:
+			if strings.HasPrefix(e.Note, "ok ") {
+				pending[key{e.Node, e.Index, e.Term}] = e.TMs
+			}
+		case KindApply:
+			k := key{e.Node, e.Index, e.Term}
+			if at, ok := pending[k]; ok {
+				out = append(out, e.TMs-at)
+				delete(pending, k)
+			}
+		case KindKill:
+			for k := range pending {
+				if k.node == e.Node {
+					delete(pending, k)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func runLogSafety(t *testing.T, name string, mk func(uint64) Config) {
+	t.Parallel()
+	var lat []int64
+	for seed := uint64(1); seed <= uint64(*seeds); seed++ {
+		var buf bytes.Buffer
+		if _, err := Run(mk(seed), &buf); err != nil {
+			t.Fatalf("%s seed %d: %v", name, seed, err)
+		}
+		lat = append(lat, commitLatencies(parseKinds(t, buf.Bytes(), KindPropose, KindApply, KindKill))...)
+	}
+	sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
+	t.Logf("%s commit latency ms: p50=%d p99=%d (samples=%d, seeds=%d)", name, percentile(lat, 50), percentile(lat, 99), len(lat), *seeds)
+	if len(lat) == 0 {
+		t.Fatalf("%s: no committed proposals observed", name)
+	}
+}
+
+func TestLogSafetyChaosSeeds(t *testing.T) { runLogSafety(t, "chaos", ChaosConfig) }
+
+func TestFigure8ChaosSeeds(t *testing.T) { runLogSafety(t, "figure8", Figure8Config) }
+
+// Hatalar durup bölünmeler iyileşince yeni öneri, sınırlı sürede tüm canlı düğümlerde uygulanır.
+func TestCommitAfterHeal(t *testing.T) {
+	t.Parallel()
+	for seed := uint64(1); seed <= uint64(*seeds); seed++ {
+		c := Figure8Config(seed)
+		c.Faults.UntilMs = 4000
+		s, buf := newTestSim(t, c)
+		if err := s.RunUntil(7000); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		id, _ := leaderOf(s)
+		if id == 0 {
+			t.Fatalf("seed %d: no leader at 7000 ms", seed)
+		}
+		idx, term, ok := s.nodes[id-1].Propose([]byte("heal"))
+		if !ok {
+			t.Fatalf("seed %d: leader %d rejected proposal", seed, id)
+		}
+		if err := s.drain(id); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		if err := s.RunUntil(9000); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		if _, err := s.Close(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		applied := map[uint64]bool{}
+		for _, e := range parseKinds(t, buf.Bytes(), KindApply) {
+			if e.Kind == KindApply && e.Index == idx && e.Term == term && e.TMs >= 7000 {
+				applied[e.Node] = true
+			}
+		}
+		for _, pid := range s.peers {
+			if s.nodes[pid-1] != nil && !applied[pid] {
+				t.Fatalf("seed %d: node %d did not apply idx=%d term=%d within 2000 ms of heal proposal", seed, pid, idx, term)
+			}
+		}
 	}
 }

@@ -27,6 +27,25 @@ func parseTrace(t *testing.T, b []byte) []Event {
 	return evs
 }
 
+// parseKinds yalnızca verilen türlerdeki satırları çözer (büyük izlerde JSON maliyetini keser).
+func parseKinds(t *testing.T, b []byte, kinds ...string) []Event {
+	t.Helper()
+	var evs []Event
+	for _, line := range bytes.Split(b, []byte("\n")) {
+		for _, k := range kinds {
+			if bytes.Contains(line, []byte(`"kind":"`+k+`"`)) {
+				var e Event
+				if err := json.Unmarshal(line, &e); err != nil {
+					t.Fatalf("bad trace line %q: %v", line, err)
+				}
+				evs = append(evs, e)
+				break
+			}
+		}
+	}
+	return evs
+}
+
 func count(evs []Event, kind string) int {
 	n := 0
 	for _, e := range evs {
@@ -38,6 +57,7 @@ func count(evs []Event, kind string) int {
 }
 
 func TestDeterminismSeeds(t *testing.T) {
+	t.Parallel()
 	for seed := uint64(1); seed <= uint64(*seeds); seed++ {
 		a, err := Run(DefaultConfig(seed), nil)
 		if err != nil {
@@ -180,6 +200,7 @@ func TestDropBadToAndStepErr(t *testing.T) {
 }
 
 func TestMaxDownRespected(t *testing.T) {
+	t.Parallel()
 	for _, nodes := range []int{3, 5} {
 		for seed := uint64(1); seed <= uint64(*seeds); seed++ {
 			cfg := DefaultConfig(seed)
@@ -189,7 +210,7 @@ func TestMaxDownRespected(t *testing.T) {
 			if _, err := Run(cfg, &buf); err != nil {
 				t.Fatal(err)
 			}
-			evs := parseTrace(t, buf.Bytes())
+			evs := parseKinds(t, buf.Bytes(), KindKill, KindRevive)
 			down, kills := 0, 0
 			for _, e := range evs {
 				switch e.Kind {

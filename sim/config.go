@@ -119,3 +119,13 @@ func ChaosConfig(seed uint64) Config {
 		Workload: Workload{ProposeMeanMs: 20},
 	}
 }
+
+// Figure8Config Şekil 8 türü çökme/bölünme baskısı: 5 düğüm, ~300 ms'de bir çökme,
+// 50-500 ms kapalı kalma, bölünme ve iş yükü açık.
+func Figure8Config(seed uint64) Config {
+	c := ChaosConfig(seed)
+	c.Faults.CrashMeanMs = 300
+	c.Faults.DownMinMs, c.Faults.DownMaxMs = 50, 500
+	c.Faults.MaxDown = 2
+	return c
+}
