@@ -49,14 +49,14 @@ func Run(t *testing.T, newStore func(t *testing.T) (open func() storage.Store)) 
 	t.Run("TruncateSuffix", func(t *testing.T) {
 		s := newStore(t)()
 		defer s.Close()
-		mustSave(t, s, pb.HardState{Term: 1}, mk(1, 1, "a", "b", "c", "d"))
+		mustSave(t, s, pb.HardState{Term: 2}, mk(1, 1, "a", "b", "c", "d"))
 		mustSave(t, s, pb.HardState{}, mk(3, 2, "C"))
 		_, ge, err := s.Load()
 		if err != nil {
 			t.Fatal(err)
 		}
 		wantEnts(t, ge, []pb.Entry{{Term: 1, Index: 1, Data: []byte("a")}, {Term: 1, Index: 2, Data: []byte("b")}, {Term: 2, Index: 3, Data: []byte("C")}})
-		mustSave(t, s, pb.HardState{}, mk(1, 5, "z")) // tüm log yerine
+		mustSave(t, s, pb.HardState{Term: 5}, mk(1, 5, "z")) // tüm log yerine
 		_, ge, err = s.Load()
 		if err != nil {
 			t.Fatal(err)
@@ -78,6 +78,31 @@ func Run(t *testing.T, newStore func(t *testing.T) (open func() storage.Store)) 
 			t.Fatalf("state changed: %+v %v", gh, err)
 		}
 		wantEnts(t, ge, []pb.Entry{{Term: 1, Index: 1, Data: []byte("a")}})
+	})
+	t.Run("InvalidStateRejected", func(t *testing.T) {
+		s := newStore(t)()
+		defer s.Close()
+		mustSave(t, s, pb.HardState{Term: 2, Vote: 1, Commit: 1}, mk(1, 2, "a"))
+		bad := map[string]struct {
+			hs   pb.HardState
+			ents []pb.Entry
+		}{
+			"commit>last (with entries)": {pb.HardState{Term: 2, Commit: 3}, mk(2, 2, "b")},
+			"commit>last (hs only)":      {pb.HardState{Term: 2, Commit: 2}, nil},
+			"term<last entry (new hs)":   {pb.HardState{Term: 1, Commit: 1}, mk(2, 2, "b")},
+			"term<last entry (old hs)":   {pb.HardState{}, mk(2, 3, "b")},
+			"term<last entry (hs only)":  {pb.HardState{Term: 1}, nil},
+		}
+		for name, c := range bad {
+			if err := s.Save(c.hs, c.ents); err == nil {
+				t.Fatalf("%s: accepted", name)
+			}
+		}
+		gh, ge, err := s.Load()
+		if err != nil || gh != (pb.HardState{Term: 2, Vote: 1, Commit: 1}) {
+			t.Fatalf("state changed: %+v %v", gh, err)
+		}
+		wantEnts(t, ge, []pb.Entry{{Term: 2, Index: 1, Data: []byte("a")}})
 	})
 	t.Run("NoopSave", func(t *testing.T) {
 		s := newStore(t)()

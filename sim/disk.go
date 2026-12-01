@@ -28,9 +28,34 @@ func (d *memDisk) Save(hs pb.HardState, ents []pb.Entry) error {
 			return errors.New("sim: disk: entry index gap")
 		}
 	}
-	if !pb.IsEmptyHardState(hs) {
-		d.hs = hs
+	if pb.IsEmptyHardState(hs) && len(ents) == 0 {
+		return nil
 	}
+	// Sonuç durumu kalıcı depo kuralına uymalı (boltstore.Load ile aynı); aksi halde değişmez.
+	rhs := d.hs
+	if !pb.IsEmptyHardState(hs) {
+		rhs = hs
+	}
+	newLast, newLastTerm := uint64(len(d.entries)), uint64(0)
+	if newLast > 0 {
+		newLastTerm = d.entries[newLast-1].Term
+	}
+	if n := len(ents); n > 0 {
+		newLast, newLastTerm = ents[n-1].Index, ents[n-1].Term
+	}
+	if rhs.Commit > newLast {
+		return errors.New("sim: disk: commit beyond last index")
+	}
+	if newLast > 0 && rhs.Term < newLastTerm {
+		return errors.New("sim: disk: hardstate term below last entry term")
+	}
+	d.apply(rhs, ents)
+	return nil
+}
+
+// apply doğrulamasız yazar (Save'in çekirdeği; invaryant testleri bozuk durum kurmak için de kullanır).
+func (d *memDisk) apply(rhs pb.HardState, ents []pb.Entry) {
+	d.hs = rhs
 	for _, e := range ents {
 		var prev uint64
 		if e.Index > 1 {
@@ -39,7 +64,6 @@ func (d *memDisk) Save(hs pb.HardState, ents []pb.Entry) error {
 		d.entries = append(d.entries[:e.Index-1], e)
 		d.chain = append(d.chain[:e.Index-1], chainHash(prev, e))
 	}
-	return nil
 }
 
 // Load kalıcı durumu döndürür (girdi dilimi kopyadır).

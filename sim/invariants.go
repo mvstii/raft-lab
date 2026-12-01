@@ -106,7 +106,7 @@ func (v *invariants) afterSave(id uint64, disks []memDisk, prevCommit, nodeTerm,
 		return "TermMonotonic", "disk node " + u(id) + " term " + u(v.diskTerm[i]) + " -> " + u(d.hs.Term)
 	}
 	v.diskTerm[i] = d.hs.Term
-	if r := v.diskVote[i]; d.hs.Vote != 0 && r.vote != 0 && r.term == d.hs.Term && r.vote != d.hs.Vote {
+	if r := v.diskVote[i]; r.vote != 0 && r.term == d.hs.Term && r.vote != d.hs.Vote {
 		return "VoteOnce", "disk node " + u(id) + " term " + u(d.hs.Term) + " vote " + u(r.vote) + " -> " + u(d.hs.Vote)
 	}
 	if d.hs.Vote != 0 {
@@ -202,6 +202,10 @@ func (v *invariants) persistBeforeSend(d *memDisk, m pb.Message) string {
 	case pb.MsgVoteResp:
 		if !m.Reject && (d.hs.Vote != m.To || d.hs.Term != m.Term) {
 			return "granted vote to " + u(m.To) + " term " + u(m.Term) + ", disk vote " + u(d.hs.Vote) + " term " + u(d.hs.Term)
+		}
+	case pb.MsgVote:
+		if d.hs.Vote != m.From || d.hs.Term != m.Term {
+			return "MsgVote self-vote " + u(m.From) + " term " + u(m.Term) + " not on disk (vote " + u(d.hs.Vote) + " term " + u(d.hs.Term) + ")"
 		}
 	case pb.MsgAppResp:
 		if !m.Reject && m.Index > uint64(len(d.entries)) {

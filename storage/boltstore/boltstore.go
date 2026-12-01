@@ -74,6 +74,9 @@ func idxKey(i uint64) []byte {
 
 // Save tek işlemde yazar; hata durumunda önceki durum aynen kalır.
 func (s *Store) Save(hs pb.HardState, ents []pb.Entry) error {
+	if pb.IsEmptyHardState(hs) && len(ents) == 0 {
+		return nil
+	}
 	for i, e := range ents {
 		if e.Index == 0 || (i > 0 && e.Index != ents[i-1].Index+1) {
 			return errors.New("boltstore: entry index gap")
@@ -87,17 +90,35 @@ func (s *Store) Save(hs pb.HardState, ents []pb.Entry) error {
 		if meta == nil || eb == nil {
 			return errors.New("boltstore: missing bucket")
 		}
+		var last, lastTerm uint64
+		if k, v := eb.Cursor().Last(); k != nil {
+			if len(k) != 8 || len(v) < 8 {
+				return errors.New("boltstore: corrupt entry")
+			}
+			last, lastTerm = binary.BigEndian.Uint64(k), binary.LittleEndian.Uint64(v)
+		}
+		if len(ents) > 0 && ents[0].Index > last+1 {
+			return errors.New("boltstore: entry index gap")
+		}
+		// Sonuçta oluşacak durum Load'un kabul edeceği durum olmalı; yoksa hiçbir şey yazılmaz.
+		newLast, newLastTerm := last, lastTerm
 		if len(ents) > 0 {
-			var last uint64
-			if k, _ := eb.Cursor().Last(); k != nil {
-				if len(k) != 8 {
-					return errors.New("boltstore: corrupt entry key")
-				}
-				last = binary.BigEndian.Uint64(k)
+			e := ents[len(ents)-1]
+			newLast, newLastTerm = e.Index, e.Term
+		}
+		rhs := hs
+		if pb.IsEmptyHardState(hs) {
+			if v := meta.Get(keyHS); len(v) == hsLen {
+				rhs = pb.HardState{Term: binary.LittleEndian.Uint64(v[0:]), Commit: binary.LittleEndian.Uint64(v[16:])}
 			}
-			if ents[0].Index > last+1 {
-				return errors.New("boltstore: entry index gap")
-			}
+		}
+		if rhs.Commit > newLast {
+			return fmt.Errorf("boltstore: commit %d beyond last index %d", rhs.Commit, newLast)
+		}
+		if newLast > 0 && rhs.Term < newLastTerm {
+			return fmt.Errorf("boltstore: hardstate term %d below last entry term %d", rhs.Term, newLastTerm)
+		}
+		if len(ents) > 0 {
 			c := eb.Cursor()
 			for k, _ := c.Seek(idxKey(ents[0].Index)); k != nil; k, _ = c.Seek(idxKey(ents[0].Index)) {
 				if err := c.Delete(); err != nil {
@@ -167,6 +188,9 @@ func (s *Store) Load() (pb.HardState, []pb.Entry, error) {
 	}
 	if hs.Commit > uint64(len(ents)) {
 		return pb.HardState{}, nil, fmt.Errorf("boltstore: commit %d beyond last index %d", hs.Commit, len(ents))
+	}
+	if n := len(ents); n > 0 && hs.Term < ents[n-1].Term {
+		return pb.HardState{}, nil, fmt.Errorf("boltstore: hardstate term %d below last entry term %d", hs.Term, ents[n-1].Term)
 	}
 	return hs, ents, nil
 }

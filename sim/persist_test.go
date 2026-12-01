@@ -34,6 +34,7 @@ func TestPersistBeforeSendClauses(t *testing.T) {
 		{Type: pb.MsgVoteResp, To: 1, Term: 3, Reject: true},
 		{Type: pb.MsgAppResp, Term: 3, Index: 2},
 		{Type: pb.MsgApp, Term: 3, Entries: []pb.Entry{{Term: 3, Index: 2}}},
+		{Type: pb.MsgVote, From: 2, Term: 3},
 	}
 	for _, m := range ok {
 		if det := v.persistBeforeSend(d, m); det != "" {
@@ -41,12 +42,14 @@ func TestPersistBeforeSendClauses(t *testing.T) {
 		}
 	}
 	bad := map[string]pb.Message{
-		"term":     {Type: pb.MsgHeartbeat, Term: 4},
-		"votee":    {Type: pb.MsgVoteResp, To: 1, Term: 3},
-		"voteterm": {Type: pb.MsgVoteResp, To: 2, Term: 2, Reject: false},
-		"appresp":  {Type: pb.MsgAppResp, Term: 3, Index: 3},
-		"appentry": {Type: pb.MsgApp, Term: 3, Entries: []pb.Entry{{Term: 3, Index: 3}}},
-		"appterm":  {Type: pb.MsgApp, Term: 3, Entries: []pb.Entry{{Term: 2, Index: 2}}},
+		"term":      {Type: pb.MsgHeartbeat, Term: 4},
+		"votee":     {Type: pb.MsgVoteResp, To: 1, Term: 3},
+		"voteterm":  {Type: pb.MsgVoteResp, To: 2, Term: 2, Reject: false},
+		"appresp":   {Type: pb.MsgAppResp, Term: 3, Index: 3},
+		"appentry":  {Type: pb.MsgApp, Term: 3, Entries: []pb.Entry{{Term: 3, Index: 3}}},
+		"appterm":   {Type: pb.MsgApp, Term: 3, Entries: []pb.Entry{{Term: 2, Index: 2}}},
+		"votefrom":  {Type: pb.MsgVote, From: 1, Term: 3},
+		"voteterm2": {Type: pb.MsgVote, From: 2, Term: 2},
 	}
 	// voteterm: disk term 3 != m.Term 2 (m.Term<=disk.Term holds)
 	for name, m := range bad {
@@ -81,5 +84,21 @@ func TestRevivedTermBelowObservedNoFalsePositive(t *testing.T) {
 	n, d = v.afterSave(1, disks, 0, 5, 0)
 	if n != "VoteOnce" || !strings.Contains(d, "disk") {
 		t.Fatalf("got %q %q", n, d)
+	}
+	// Aynı term'de oy silme (X -> 0) de ihlal.
+	v2 := newInvariants(3)
+	disks[0].hs = pb.HardState{Term: 5, Vote: 2}
+	if n, d := v2.afterSave(1, disks, 0, 5, 0); n != "" {
+		t.Fatal(n, d)
+	}
+	disks[0].hs = pb.HardState{Term: 5}
+	n, d = v2.afterSave(1, disks, 0, 5, 0)
+	if n != "VoteOnce" || !strings.Contains(d, "disk") {
+		t.Fatalf("vote erase: got %q %q", n, d)
+	}
+	// Yeni term'de oy 0 olması meşru.
+	disks[0].hs = pb.HardState{Term: 6}
+	if n, d := v2.afterSave(1, disks, 0, 6, 0); n != "" {
+		t.Fatalf("false positive %q %q", n, d)
 	}
 }

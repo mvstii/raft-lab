@@ -9,6 +9,7 @@ import (
 func TestMidDrainDeterministic(t *testing.T) {
 	t.Parallel()
 	mids := 0
+	var all strings.Builder
 	for seed := uint64(1); seed <= 5; seed++ {
 		var a, b bytes.Buffer
 		ra, err := Run(PersistCrashConfig(seed), &a)
@@ -23,9 +24,15 @@ func TestMidDrainDeterministic(t *testing.T) {
 			t.Fatalf("seed %d: hash differs between runs", seed)
 		}
 		mids += strings.Count(a.String(), "mid=")
+		all.WriteString(a.String())
 	}
 	if mids == 0 {
 		t.Fatal("no mid-drain kill observed in 5 seeds")
+	}
+	for _, k := range []string{"mid=save", "mid=send", "mid=sendk="} {
+		if !strings.Contains(all.String(), k) {
+			t.Fatalf("kill kind %q never observed across seeds", k)
+		}
 	}
 }
 
@@ -108,4 +115,8 @@ func TestMidDrainMaxDownRespected(t *testing.T) {
 	}
 }
 
-func TestPersistCrashSeeds(t *testing.T) { runLogSafety(t, "persistcrash", PersistCrashConfig) }
+func TestPersistCrashSeeds(t *testing.T) {
+	if mids := runLogSafety(t, "persistcrash", PersistCrashConfig); mids == 0 {
+		t.Fatal("no mid-drain kill fired across persistcrash seeds")
+	}
+}
