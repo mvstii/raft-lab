@@ -25,7 +25,7 @@ AppendEntries (prevLog denetimi, çelişen sonek silme, nextIndex/matchIndex), y
 7. - [x] `sim/invariants.go:30-66` + `sim/disk.go:11-29` (girdi başına FNV-64a zincir hash'i): LogMatching, StateMachineSafety, LeaderCompleteness, CommitMonotonic, ApplyOrder, LeadConsistency. Kanca: `sim/sim.go:341-343` (apply), `sim/sim.go:326` Save sonrası, `sim/sim.go:390` observe. Test: her biri için `Test<Ad>Detects` (fakeNode/elle disk).
 8. - [x] İş yükü: `sim/config.go:39-48` `Workload{ProposeMeanMs, UntilMs}` + Validate (`sim/config.go:63-91`); `sim/sim.go:20-23` `workStream`, `handle` (`sim/sim.go:256-289`) `evPropose`; `sim/trace.go:14-27` `KindPropose`. Hedef: rastgele canlı düğüm, lider değilse `Status.Lead`'e bir kez yönlen; Data `p<sayaç>`. Default 50 ms, Chaos 20 ms. Test: `TestWorkloadDeterministic`, `TestWorkloadStreamIndependent`, `TestProposalsCommitNoFaults`, `TestConfigValidate` genişler.
 9. - [x] `sim/chaos_test.go`: `TestLogSafetyChaosSeeds`, `TestFigure8ChaosSeeds` (`Figure8Config`: crash 300 ms, down 50-500, part açık, iş yükü), `TestCommitAfterHeal`. `sim/sim_test.go:434` altın hash yenilenir (gerekçe PR'da). Bulunan tohumlar `sim/regress_test.go:7`.
-10. - [ ] `.github/workflows/ci.yml:26-27` 500 tohum korunur (yeni testleri kapsar); PROJE.md K7-K12 + devir notu.
+10. - [x] `.github/workflows/ci.yml:26-27` 500 tohum korunur (yeni testleri kapsar); PROJE.md K7-K12 + devir notu.
 
 ## Uç Durumlar (girdi → beklenen)
 - prev > lastIndex → red, hint=lastIndex+1, LogTerm=0; prev term farklı → red, hint=o term'in ilk indeksi, LogTerm=o term (K9); lider next'i ≥match+1'e sarar. prev=0 → her zaman eşleşir.
