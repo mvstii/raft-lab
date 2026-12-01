@@ -31,10 +31,20 @@ type invariants struct {
 	leaders []termLeader // term'e göre sıralı; ölü liderin kaydı silinmez
 	maxTerm []uint64     // düğüm başına (enkarnasyonlar arası)
 	vote    []voteRec    // düğüm başına son (term, oy>0)
+
+	committed []commitRec // indeks-1; ilk commit edilen girdi (I5, I6)
+	applied   []applyRec  // indeks-1; ilk uygulanan (term, veri) (I6)
+	lastApply []uint64    // düğüm başına bu enkarnasyonda son uygulanan indeks (I8)
 }
 
+// commitRec bir girdinin ilk commit kaydıdır. at: commit'i ilk kalıcılaştıran
+// düğümün o andaki term'i (commit'i önce lider ilerletir) = committedAt (R3).
+type commitRec struct{ term, at, dh uint64 }
+
+type applyRec struct{ term, dh uint64 }
+
 func newInvariants(nodes int) *invariants {
-	return &invariants{maxTerm: make([]uint64, nodes), vote: make([]voteRec, nodes)}
+	return &invariants{maxTerm: make([]uint64, nodes), vote: make([]voteRec, nodes), lastApply: make([]uint64, nodes)}
 }
 
 // check düğümün yeni durumunu denetler; ihlalde (ad, ayrıntı) döner.
@@ -49,6 +59,13 @@ func (v *invariants) check(id uint64, st raft.Status) (name, detail string) {
 	}
 	if st.Vote != 0 {
 		v.vote[i] = voteRec{st.Term, st.Vote}
+	}
+	if st.State == raft.StateFollower && st.Lead != 0 {
+		k := sort.Search(len(v.leaders), func(j int) bool { return v.leaders[j].term >= st.Term })
+		// Kayıtsız term atlanır: elle enjekte edilen mesajlı testler lidersiz Lead üretir.
+		if k < len(v.leaders) && v.leaders[k].term == st.Term && v.leaders[k].leader != st.Lead {
+			return "LeadConsistency", "node " + u(id) + " term " + u(st.Term) + " lead " + u(st.Lead) + ", recorded leader " + u(v.leaders[k].leader)
+		}
 	}
 	if st.State == raft.StateLeader {
 		k := sort.Search(len(v.leaders), func(j int) bool { return v.leaders[j].term >= st.Term })
@@ -66,3 +83,76 @@ func (v *invariants) check(id uint64, st raft.Status) (name, detail string) {
 }
 
 func u(x uint64) string { return strconv.FormatUint(x, 10) }
+
+// afterSave bir Save'den sonra diski denetler (I4, I6, I7). firstNew: bu Save'in
+// yazdığı en küçük indeks (0: girdi yok); prevCommit: Save öncesi diskteki Commit;
+// nodeTerm: düğümün o anki term'i.
+func (v *invariants) afterSave(id uint64, disks []memDisk, prevCommit, nodeTerm, firstNew uint64) (name, detail string) {
+	d := &disks[id-1]
+	if d.hs.Commit < prevCommit {
+		return "CommitMonotonic", "node " + u(id) + " commit " + u(prevCommit) + " -> " + u(d.hs.Commit)
+	}
+	if d.hs.Commit > uint64(len(d.entries)) {
+		return "CommitMonotonic", "node " + u(id) + " commit " + u(d.hs.Commit) + " beyond log " + u(uint64(len(d.entries)))
+	}
+	if firstNew > 0 {
+		for i := firstNew; i <= uint64(len(d.entries)); i++ {
+			for j := range disks {
+				if uint64(j) == id-1 || uint64(len(disks[j].entries)) < i {
+					continue
+				}
+				if o := disks[j].entries[i-1]; o.Term == d.entries[i-1].Term && disks[j].chain[i-1] != d.chain[i-1] {
+					return "LogMatching", "index " + u(i) + " term " + u(o.Term) + " differs between nodes " + u(id) + " and " + u(uint64(j)+1)
+				}
+			}
+		}
+	}
+	lo := prevCommit + 1
+	if firstNew > 0 && firstNew < lo {
+		lo = firstNew
+	}
+	for i := lo; i <= d.hs.Commit; i++ {
+		e := d.entries[i-1]
+		if i <= uint64(len(v.committed)) {
+			if c := v.committed[i-1]; c.term != e.Term || c.dh != dataHash(e.Data) {
+				return "StateMachineSafety", "node " + u(id) + " index " + u(i) + " committed as term " + u(c.term) + ", disk has term " + u(e.Term)
+			}
+		} else {
+			v.committed = append(v.committed, commitRec{term: e.Term, at: nodeTerm, dh: dataHash(e.Data)})
+		}
+	}
+	return "", ""
+}
+
+// leaderComplete I5: term'i T olan lider, committedAt<T her commit girdisini aynı term'le içermeli.
+func (v *invariants) leaderComplete(id uint64, d *memDisk, term uint64) (name, detail string) {
+	for i, c := range v.committed {
+		if c.at >= term {
+			continue
+		}
+		if i >= len(d.entries) || d.entries[i].Term != c.term {
+			return "LeaderCompleteness", "leader " + u(id) + " term " + u(term) + " lacks committed index " + u(uint64(i)+1) + " term " + u(c.term)
+		}
+	}
+	return "", ""
+}
+
+// onApply I8 (art arda, bir kez) ve I6 (indeks başına tek term+veri).
+func (v *invariants) onApply(id uint64, e raft.Entry) (name, detail string) {
+	if e.Index != v.lastApply[id-1]+1 {
+		return "ApplyOrder", "node " + u(id) + " applied " + u(e.Index) + " after " + u(v.lastApply[id-1])
+	}
+	v.lastApply[id-1] = e.Index
+	r := applyRec{e.Term, dataHash(e.Data)}
+	if e.Index <= uint64(len(v.applied)) {
+		if v.applied[e.Index-1] != r {
+			return "StateMachineSafety", "index " + u(e.Index) + " applied with different term/data on node " + u(id)
+		}
+	} else {
+		v.applied = append(v.applied, r)
+	}
+	return "", ""
+}
+
+// resetApply yeni enkarnasyonda ApplyOrder sayacını sıfırlar (K11: yeniden oynatma).
+func (v *invariants) resetApply(id uint64) { v.lastApply[id-1] = 0 }
