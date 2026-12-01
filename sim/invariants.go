@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/mvstii/raft-lab/raft"
+	pb "github.com/mvstii/raft-lab/raft/raftpb"
 )
 
 // InvariantError bir güvenlik değişmezinin ihlalidir.
@@ -31,6 +32,9 @@ type invariants struct {
 	leaders []termLeader // term'e göre sıralı; ölü liderin kaydı silinmez
 	maxTerm []uint64     // düğüm başına (enkarnasyonlar arası)
 	vote    []voteRec    // düğüm başına son (term, oy>0)
+	// Disk tarafı (K17, R3): revive'da sıfırlanmaz; afterSave denetler.
+	diskTerm []uint64
+	diskVote []voteRec
 
 	committed []commitRec // indeks-1; ilk commit edilen girdi (I5, I6)
 	applied   []applyRec  // indeks-1; ilk uygulanan (term, veri) (I6)
@@ -48,7 +52,7 @@ type commitRec struct{ term, at, dh uint64 }
 type applyRec struct{ term, dh uint64 }
 
 func newInvariants(nodes int) *invariants {
-	return &invariants{maxTerm: make([]uint64, nodes), vote: make([]voteRec, nodes), lastApply: make([]uint64, nodes)}
+	return &invariants{maxTerm: make([]uint64, nodes), vote: make([]voteRec, nodes), diskTerm: make([]uint64, nodes), diskVote: make([]voteRec, nodes), lastApply: make([]uint64, nodes)}
 }
 
 // check düğümün yeni durumunu denetler; ihlalde (ad, ayrıntı) döner.
@@ -97,6 +101,17 @@ func u(x uint64) string { return strconv.FormatUint(x, 10) }
 // nodeTerm: düğümün o anki term'i.
 func (v *invariants) afterSave(id uint64, disks []memDisk, prevCommit, nodeTerm, firstNew uint64) (name, detail string) {
 	d := &disks[id-1]
+	i := id - 1
+	if d.hs.Term < v.diskTerm[i] {
+		return "TermMonotonic", "disk node " + u(id) + " term " + u(v.diskTerm[i]) + " -> " + u(d.hs.Term)
+	}
+	v.diskTerm[i] = d.hs.Term
+	if r := v.diskVote[i]; d.hs.Vote != 0 && r.vote != 0 && r.term == d.hs.Term && r.vote != d.hs.Vote {
+		return "VoteOnce", "disk node " + u(id) + " term " + u(d.hs.Term) + " vote " + u(r.vote) + " -> " + u(d.hs.Vote)
+	}
+	if d.hs.Vote != 0 {
+		v.diskVote[i] = voteRec{d.hs.Term, d.hs.Vote}
+	}
 	if d.hs.Commit < prevCommit {
 		return "CommitMonotonic", "node " + u(id) + " commit " + u(prevCommit) + " -> " + u(d.hs.Commit)
 	}
@@ -166,3 +181,38 @@ func (v *invariants) onApply(id uint64, e raft.Entry) (name, detail string) {
 
 // resetApply yeni enkarnasyonda ApplyOrder sayacını sıfırlar (K11: yeniden oynatma).
 func (v *invariants) resetApply(id uint64) { v.lastApply[id-1] = 0 }
+
+// resetMem revive'da bellek I2/I3 tabanını diskteki HardState'ten kurar (K17). Disk
+// tarafı kayıtları, ElectionSafety/leaders ve committed/applied sıfırlanmaz.
+func (v *invariants) resetMem(id uint64, hs raft.HardState) {
+	v.maxTerm[id-1] = hs.Term
+	v.vote[id-1] = voteRec{}
+	if hs.Vote != 0 {
+		v.vote[id-1] = voteRec{hs.Term, hs.Vote}
+	}
+}
+
+// persistBeforeSend I10: m gönderilmeden önce göndericinin diski m'nin dayandığı
+// durumu içermeli. İhlalde ayrıntı, aksi halde "" döner.
+func (v *invariants) persistBeforeSend(d *memDisk, m pb.Message) string {
+	if m.Term > d.hs.Term {
+		return m.Type.String() + " term " + u(m.Term) + " > disk term " + u(d.hs.Term)
+	}
+	switch m.Type {
+	case pb.MsgVoteResp:
+		if !m.Reject && (d.hs.Vote != m.To || d.hs.Term != m.Term) {
+			return "granted vote to " + u(m.To) + " term " + u(m.Term) + ", disk vote " + u(d.hs.Vote) + " term " + u(d.hs.Term)
+		}
+	case pb.MsgAppResp:
+		if !m.Reject && m.Index > uint64(len(d.entries)) {
+			return "MsgAppResp index " + u(m.Index) + " > disk last " + u(uint64(len(d.entries)))
+		}
+	case pb.MsgApp:
+		for _, e := range m.Entries {
+			if e.Index == 0 || e.Index > uint64(len(d.entries)) || d.entries[e.Index-1].Term != e.Term {
+				return "MsgApp entry index " + u(e.Index) + " term " + u(e.Term) + " not on disk"
+			}
+		}
+	}
+	return ""
+}

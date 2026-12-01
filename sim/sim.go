@@ -73,6 +73,8 @@ type Sim struct {
 	shadow   []storage.Store // yalnız testler: her Save yansıtılır, revive'da Load karşılaştırılır
 	shadowN  int             // yalnız testler: yapılan gölge karşılaştırması sayısı
 	err      error           // ilk iz yazım hatası
+
+	sendBeforeSave bool // yalnız testler: drain mesajları Save'den önce yollar (I10 mutasyonu)
 }
 
 // New simülatörü kurur ve start olayını yazar. trace nil olabilir (yalnız hash).
@@ -165,6 +167,7 @@ func (s *Sim) newIncarnation(id uint64) (raft.Node, error) {
 		return nil, err
 	}
 	s.inv.resetApply(id)
+	s.inv.resetMem(id, d.hs)
 	return s.cfg.NewNode(raft.Config{
 		ID:            id,
 		Peers:         s.peers,
@@ -339,6 +342,11 @@ func (s *Sim) drain(id uint64) error {
 		if i > maxDrainLoops {
 			return errors.New("sim: ready did not converge")
 		}
+		if s.sendBeforeSave {
+			if err := s.sendAll(id, n, r.Messages); err != nil {
+				return err
+			}
+		}
 		prevCommit := s.disks[id-1].hs.Commit
 		if err := s.disks[id-1].Save(r.HardState, r.Entries); err != nil {
 			return err
@@ -365,9 +373,10 @@ func (s *Sim) drain(id uint64) error {
 			}
 			s.emit(ev)
 		}
-		for _, m := range r.Messages {
-			s.emit(Event{Node: id, Kind: KindSend, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: m.Index, Commit: m.Commit})
-			s.route(m)
+		if !s.sendBeforeSave {
+			if err := s.sendAll(id, n, r.Messages); err != nil {
+				return err
+			}
 		}
 		for _, e := range r.Committed {
 			s.emit(Event{Node: id, Kind: KindApply, Term: e.Term, Index: e.Index})
@@ -377,6 +386,19 @@ func (s *Sim) drain(id uint64) error {
 		}
 		n.Advance(r)
 	}
+}
+
+// sendAll mesajları yollar; her biri yönlendirilmeden önce göndericinin diskine
+// karşı I10 PersistBeforeSend ile denetlenir.
+func (s *Sim) sendAll(id uint64, n raft.Node, msgs []pb.Message) error {
+	for _, m := range msgs {
+		if detail := s.inv.persistBeforeSend(&s.disks[id-1], m); detail != "" {
+			return s.violate(id, n.Status().Term, "PersistBeforeSend", detail)
+		}
+		s.emit(Event{Node: id, Kind: KindSend, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: m.Index, Commit: m.Commit})
+		s.route(m)
+	}
+	return nil
 }
 
 func (s *Sim) crash() error {
