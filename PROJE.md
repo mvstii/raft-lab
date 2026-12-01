@@ -14,7 +14,7 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 - Ready sırası: HardState + Entries diske → sonra Messages gönder → Committed uygula → `Advance`.
 - Determinizm: aynı tohum = aynı iz hash'i. Map yerine sıralı dilim; hash farkı varsa önce o düzeltilir.
 - Bulunan her hatalı tohum `sim/regress_test.go`'ya eklenir, asla silinmez.
-- Commit öncesi `go test ./raft ./sim -seeds=200` yeşil. Commit mesajı: `tur: açıklama`.
+- Commit öncesi `go test ./...` + `go test ./sim -seeds=200` yeşil. Commit mesajı: `tur: açıklama`.
 - Kapsam dışı: joint consensus, Bizans hataları, üretim depolama motoru, etcd/hashicorp kodu kopyalama.
 - MVP (6. hafta) bitmeden uzatma (ReadIndex, Pre-Vote, lease) yok.
 
@@ -24,7 +24,7 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 | 0 | İlk 3 gün: okuma, repo, kurulum, kararlar | — | ✅ (okuma hariç) |
 | H1 | İskelet, Node arayüzü, simülatör, JSONL iz | — | ✅ PR #1, #2 birleşti |
 | H2 | Lider seçimi (3A), hata menüsü | v0.1-secim | ✅ PR #3, etiket v0.1-secim |
-| H3 | Log çoğaltma (3B), Şekil 8 testi | v0.2-kayit | 🔄 adım 1-10 tamam, PR aşamasında |
+| H3 | Log çoğaltma (3B), Şekil 8 testi | v0.2-kayit | ✅ PR #4, etiket v0.2-kayit |
 | H4 | Kalıcılık (3C, bbolt) + iz görüntüleyici | — | ☐ |
 | H5 | Snapshot (3D), 5 bug bayrağı, gecelik 10k | — | ☐ |
 | H6 | KV + porcupine (MVP sonu) | — | ☐ |
@@ -58,3 +58,4 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 - 2026-12-01: H2 adım 1-14 tamam (`feat/hafta2-secim`). Chaos 1000 tohum: 0 ihlal; ilk lider ort/p50/p99 = 129/123/252 ms; failover 154/140/310 ms (RNG id<<32 sonrası). Açık: PR, Linux CI/-race, README "Hafta 2" (p50/p99 + grafik), etiket `v0.1-secim`.
 - 2026-12-01 (2): H2 birleşti (PR #3), etiket `v0.1-secim`. H3 `feat/hafta3-kayit`: SPEC (conflict-term geri sarma plan s.6 gereği kapsamda), çekirdek adım 1-6 commit'li (520eb1b; Şekil 8 testi mutasyonla doğrulandı; golden `1c705337`). Oturum kapanırken sim adımları 7-10 implementer-sonnet'te sürüyordu → sonraki oturum: `git log 520eb1b..` + `git status` ile ne kaldığını gör, yarım işi bitir; sonra reviewer-guard → PR → `v0.2-kayit`.
 - 2026-12-01 (3): H3 adım 7-10 commit'li (f233a3e invariant'lar, b7ecf0f iş yükü — altın hash `f117f139…`, c94f4c7 chaos). 1000 tohum LogSafety/Figure8/CommitAfterHeal: 0 ihlal. Commit gecikmesi p50/p99: chaos 21/275 ms, figure8 22/243 ms. CI'a `-timeout 20m`. Açık: README "Hafta 3" (gecikme), gate 60 sn hedefi ~1 sn aşıyor (H4 iz yazıcı), Linux CI/-race teyidi. Sıradaki: reviewer-guard → PR → `v0.2-kayit`.
+- 2026-12-01 (4): H3 birleşti (PR #4, merge 414292e), etiket `v0.2-kayit`. reviewer-guard: kritik yok; LeaderCompleteness geç commit + veri hash eklendi. İlk CI kırıldı (`cmd/raftsim` kill==Default; iş yükü artık seçimden bağımsız varsayılan) → pre-commit `go test ./...` + `./sim -seeds=200` oldu. Ertelenen (H4 başı): runLogSafety tohum başına commit şartı + p99 sınırı, LeadConsistency kayıtsız term atlamasını test bayrağına bağla, workload bölünme varsayımını SPEC'e yaz, MaxDown testinde JSON geçerlilik, CI süresi ölçümü, iz yazıcı hızlandırma (gate ~60 sn). Sıradaki: H4 SPEC (kalıcılık 3C bbolt + iz görüntüleyici) `plan_03_raft.pdf`'ten.
