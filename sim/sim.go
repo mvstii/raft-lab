@@ -11,6 +11,7 @@ import (
 
 	"github.com/mvstii/raft-lab/raft"
 	pb "github.com/mvstii/raft-lab/raft/raftpb"
+	"github.com/mvstii/raft-lab/storage"
 )
 
 const (
@@ -69,7 +70,8 @@ type Sim struct {
 	inv      *invariants
 	leaderMs int64 // ilk lider anı; -1: yok
 	closed   bool
-	err      error // ilk iz yazım hatası
+	shadow   []storage.Store // yalnız testler: her Save yansıtılır, revive'da Load karşılaştırılır
+	err      error           // ilk iz yazım hatası
 }
 
 // New simülatörü kurur ve start olayını yazar. trace nil olabilir (yalnız hash).
@@ -158,6 +160,9 @@ func (s *Sim) push(e event) {
 
 func (s *Sim) newIncarnation(id uint64) (raft.Node, error) {
 	d := &s.disks[id-1]
+	if err := s.shadowCheck(id); err != nil {
+		return nil, err
+	}
 	s.inv.resetApply(id)
 	return s.cfg.NewNode(raft.Config{
 		ID:            id,
@@ -335,6 +340,9 @@ func (s *Sim) drain(id uint64) error {
 		}
 		prevCommit := s.disks[id-1].hs.Commit
 		if err := s.disks[id-1].Save(r.HardState, r.Entries); err != nil {
+			return err
+		}
+		if err := s.shadowSave(id, r); err != nil {
 			return err
 		}
 		var firstNew uint64
