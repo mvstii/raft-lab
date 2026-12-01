@@ -3,7 +3,6 @@ package sim
 import (
 	"bufio"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"hash"
 	"io"
@@ -46,10 +45,11 @@ type Event struct {
 
 // TraceWriter olayları JSONL olarak yazar ve yazılan baytların SHA-256'sını tutar.
 type TraceWriter struct {
-	buf    *bufio.Writer
-	h      hash.Hash
-	n      uint64
-	closed bool
+	buf     *bufio.Writer
+	h       hash.Hash
+	n       uint64
+	closed  bool
+	scratch []byte
 }
 
 // NewTraceWriter w'ye yazar; w nil olabilir (yalnız hash).
@@ -67,12 +67,8 @@ func (t *TraceWriter) Emit(e Event) error {
 	if t.closed {
 		return errors.New("sim: trace writer closed")
 	}
-	b, err := json.Marshal(e)
-	if err != nil {
-		return err
-	}
-	b = append(b, '\n')
-	if _, err := t.buf.Write(b); err != nil {
+	t.scratch = append(appendEvent(t.scratch[:0], &e), 10)
+	if _, err := t.buf.Write(t.scratch); err != nil {
 		return err
 	}
 	t.n++
