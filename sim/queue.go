@@ -11,6 +11,7 @@ const (
 	evRevive
 	evPartition
 	evHeal
+	evPropose
 )
 
 // event simülatör olay kuyruğunun öğesi. Sıra: at, sonra seq (artan) → tamamen belirli.

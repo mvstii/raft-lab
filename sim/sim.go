@@ -21,6 +21,7 @@ const (
 	faultStream   = 0x6661756c74 // "fault"
 	netStream     = 0x6e6574     // "net"
 	raftStream    = 0x72616674   // "raft"
+	workStream    = 0x776f726b   // "work"
 )
 
 // Result bir koşunun özeti. Events iz satırı sayısıdır.
@@ -56,6 +57,8 @@ type Sim struct {
 	partRng  *rand.Rand
 	lossRng  *rand.Rand
 	spikeRng *rand.Rand
+	workRng  *rand.Rand
+	propN    uint64 // öneri deneme sayacı (Data = p<propN>)
 	part     []bool // aktif bölünmede azınlık tarafı (indeks id-1); nil → yok
 	peers    []uint64
 	nodes    []raft.Node // ölü düğüm nil
@@ -85,6 +88,7 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 		partRng:  newStream(cfg.Seed, partStream),
 		lossRng:  newStream(cfg.Seed, lossStream),
 		spikeRng: newStream(cfg.Seed, spikeStream),
+		workRng:  newStream(cfg.Seed, workStream),
 		nodes:    make([]raft.Node, cfg.Nodes),
 		disks:    make([]memDisk, cfg.Nodes),
 		ticks:    make([]uint64, cfg.Nodes),
@@ -113,6 +117,9 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 	}
 	if s.partitionEnabled() {
 		s.push(event{at: s.nextPartitionAt(), kind: evPartition})
+	}
+	if cfg.Workload.ProposeMeanMs > 0 {
+		s.scheduleProposal()
 	}
 	return s, s.err
 }
@@ -280,6 +287,8 @@ func (s *Sim) handle(e event) error {
 		s.startPartition()
 	case evHeal:
 		s.heal()
+	case evPropose:
+		return s.propose()
 	case evRevive:
 		if s.nodes[e.node-1] != nil || s.gen[e.node-1] != e.gen {
 			return nil // elle diriltildi ya da arada yeniden öldürüldü (başka ölümün olayı)

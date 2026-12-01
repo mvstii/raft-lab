@@ -395,6 +395,12 @@ func TestConfigValidate(t *testing.T) {
 		{"part min > max", func(c *Config) { c.Faults.PartitionMeanMs = 100; c.Faults.PartMinMs = 20; c.Faults.PartMaxMs = 10 }, false},
 		{"part min 0", func(c *Config) { c.Faults.PartitionMeanMs = 100; c.Faults.PartMinMs = 0; c.Faults.PartMaxMs = 10 }, false},
 		{"part mean negative", func(c *Config) { c.Faults.PartitionMeanMs = -1 }, false},
+		{"propose mean negative", func(c *Config) { c.Workload.ProposeMeanMs = -1 }, false},
+		{"propose mean too big", func(c *Config) { c.Workload.ProposeMeanMs = 86_400_001 }, false},
+		{"propose off", func(c *Config) { c.Workload = Workload{} }, true},
+		{"workload until negative", func(c *Config) { c.Workload.UntilMs = -1 }, false},
+		{"workload until > duration", func(c *Config) { c.Workload.UntilMs = c.DurationMs + 1 }, false},
+		{"workload until ok", func(c *Config) { c.Workload.UntilMs = c.DurationMs }, true},
 		{"until negative", func(c *Config) { c.Faults.UntilMs = -1 }, false},
 		{"until > duration", func(c *Config) { c.Faults.UntilMs = c.DurationMs + 1 }, false},
 		{"until == duration", func(c *Config) { c.Faults.UntilMs = c.DurationMs }, true},
@@ -434,7 +440,7 @@ func TestStaleReviveIgnoredAfterManualKillCycle(t *testing.T) {
 func TestGoldenHashSeed1(t *testing.T) {
 	// toolchain/platform kayması veya bilinçli iz formatı değişikliğinde güncellenir;
 	// güncelleme PR'da gerekçelendirilir. Linux CI'da geçmesi Windows ile eşitliği dolaylı kanıtlar.
-	const want = "1c705337aea578c044f6eff2d710945a7ad64b6ac9856e4d38afab17885df998"
+	const want = "f117f1394989feaa3ddc2d2285c9ea071270ec0af6a6897cf8dec12d6c6a85dc"
 	r, err := Run(DefaultConfig(1), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -507,5 +513,78 @@ func TestRestartKeepsVote(t *testing.T) {
 	}
 	if s.disks[0].hs.Vote != 2 || s.disks[0].hs.Term != term {
 		t.Fatalf("disk hs = %+v", s.disks[0].hs)
+	}
+}
+
+func TestWorkloadDeterministic(t *testing.T) {
+	a, err := Run(DefaultConfig(7), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Run(DefaultConfig(7), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Hash != b.Hash {
+		t.Fatalf("hash differs: %s vs %s", a.Short(), b.Short())
+	}
+	var buf bytes.Buffer
+	if _, err := Run(DefaultConfig(7), &buf); err != nil {
+		t.Fatal(err)
+	}
+	if count(parseTrace(t, buf.Bytes()), KindPropose) == 0 {
+		t.Fatal("no propose events")
+	}
+}
+
+// Öneriler lider seçiminden önce raft durumunu değiştirmez; ilk lider anı iş yüküne bağlı olmamalı.
+func TestWorkloadStreamIndependent(t *testing.T) {
+	for seed := uint64(1); seed <= 20; seed++ {
+		on := noCrash(seed)
+		off := noCrash(seed)
+		off.Workload = Workload{}
+		a, err := Run(on, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := Run(off, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.LeaderMs != b.LeaderMs || a.LeaderMs < 0 {
+			t.Fatalf("seed %d: first leader at %d (on) vs %d (off)", seed, a.LeaderMs, b.LeaderMs)
+		}
+	}
+}
+
+func TestProposalsCommitNoFaults(t *testing.T) {
+	for seed := uint64(1); seed <= 5; seed++ {
+		c := noCrash(seed)
+		c.Workload.UntilMs = 5000
+		var buf bytes.Buffer
+		if _, err := Run(c, &buf); err != nil {
+			t.Fatal(err)
+		}
+		evs := parseTrace(t, buf.Bytes())
+		ok := 0
+		for _, e := range evs {
+			if e.Kind == KindPropose && strings.HasPrefix(e.Note, "ok ") {
+				ok++
+			}
+		}
+		if ok == 0 {
+			t.Fatalf("seed %d: no accepted proposals", seed)
+		}
+		applied := make([]int, c.Nodes+1)
+		for _, e := range evs {
+			if e.Kind == KindApply {
+				applied[e.Node]++
+			}
+		}
+		for id := 1; id <= c.Nodes; id++ {
+			if applied[id] != applied[1] || applied[id] < ok {
+				t.Fatalf("seed %d: node %d applied %d (node1 %d), accepted %d", seed, id, applied[id], applied[1], ok)
+			}
+		}
 	}
 }
