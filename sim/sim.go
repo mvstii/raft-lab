@@ -53,6 +53,7 @@ type Sim struct {
 	tw       *TraceWriter
 	now      int64
 	seq      uint64
+	msgN     uint64 // K18: yönlendirilen her mesaj kopyası için benzersiz kimlik
 	q        eventQueue
 	faultRng *rand.Rand
 	netRng   *rand.Rand
@@ -110,7 +111,7 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 	for id := uint64(1); id <= uint64(cfg.Nodes); id++ {
 		s.peers = append(s.peers, id)
 	}
-	s.emit(Event{Kind: KindStart, Note: "v=1 nodes=" + strconv.Itoa(cfg.Nodes) +
+	s.emit(Event{Kind: KindStart, Note: "v=2 nodes=" + strconv.Itoa(cfg.Nodes) +
 		" duration_ms=" + strconv.FormatInt(cfg.DurationMs, 10)})
 	for _, id := range s.peers {
 		n, err := s.newIncarnation(id)
@@ -297,7 +298,7 @@ func (s *Sim) handle(e event) error {
 		}
 		s.push(event{at: s.now + tickMs, kind: evTick})
 	case evDeliver:
-		return s.deliver(e.msg)
+		return s.deliver(e.msg, e.mid)
 	case evCrash:
 		return s.crash()
 	case evPartition:
@@ -317,21 +318,21 @@ func (s *Sim) handle(e event) error {
 	return nil
 }
 
-func (s *Sim) deliver(m pb.Message) error {
+func (s *Sim) deliver(m pb.Message, mid uint64) error {
 	if m.To == 0 || m.To > uint64(s.cfg.Nodes) || m.To == m.From {
-		s.emit(Event{Node: m.To, Kind: KindDrop, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "bad_to"})
+		s.emit(Event{Node: m.To, Kind: KindDrop, ID: mid, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "bad_to"})
 		return nil
 	}
 	if s.partitioned(m.From, m.To) {
-		s.emit(Event{Node: m.To, Kind: KindDrop, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "partition"})
+		s.emit(Event{Node: m.To, Kind: KindDrop, ID: mid, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "partition"})
 		return nil
 	}
 	n := s.nodes[m.To-1]
 	if n == nil {
-		s.emit(Event{Node: m.To, Kind: KindDrop, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "dead"})
+		s.emit(Event{Node: m.To, Kind: KindDrop, ID: mid, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "dead"})
 		return nil
 	}
-	s.emit(Event{Node: m.To, Kind: KindDeliver, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: m.Index, Commit: m.Commit})
+	s.emit(Event{Node: m.To, Kind: KindDeliver, ID: mid, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: m.Index, Commit: m.Commit})
 	if err := n.Step(m); err != nil {
 		s.emit(Event{Node: m.To, Kind: KindStepErr, From: m.From, To: m.To, Msg: m.Type.String(), Note: err.Error()})
 	}
@@ -429,8 +430,10 @@ func (s *Sim) sendAll(id uint64, n raft.Node, msgs []pb.Message) error {
 		if detail := s.inv.persistBeforeSend(&s.disks[id-1], m); detail != "" {
 			return s.violate(id, n.Status().Term, "PersistBeforeSend", detail)
 		}
-		s.emit(Event{Node: id, Kind: KindSend, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: m.Index, Commit: m.Commit})
-		s.route(m)
+		s.msgN++
+		mid := s.msgN
+		s.emit(Event{Node: id, Kind: KindSend, ID: mid, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: m.Index, Commit: m.Commit})
+		s.route(m, mid)
 	}
 	return nil
 }

@@ -22,6 +22,7 @@ type event struct {
 	kind evKind
 	node uint64
 	gen  uint64 // evRevive: hedef düğümün ölüm nesli
+	mid  uint64 // evDeliver: mesaj kimliği (K18)
 	msg  pb.Message
 }
 

@@ -19,6 +19,7 @@ func appendEvent(b []byte, e *Event) []byte {
 	b = appendJSONString(b, e.Kind)
 	b = appendUintField(b, `,"from":`, e.From)
 	b = appendUintField(b, `,"to":`, e.To)
+	b = appendUintField(b, `,"id":`, e.ID)
 	b = appendStrField(b, `,"msg":`, e.Msg)
 	b = appendUintField(b, `,"term":`, e.Term)
 	b = appendUintField(b, `,"index":`, e.Index)

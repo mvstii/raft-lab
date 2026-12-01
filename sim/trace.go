@@ -35,6 +35,7 @@ type Event struct {
 	Kind   string `json:"kind"`
 	From   uint64 `json:"from,omitempty"`
 	To     uint64 `json:"to,omitempty"`
+	ID     uint64 `json:"id,omitempty"`
 	Msg    string `json:"msg,omitempty"`
 	Term   uint64 `json:"term,omitempty"`
 	Index  uint64 `json:"index,omitempty"`

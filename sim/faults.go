@@ -22,19 +22,21 @@ func (s *Sim) faultsActive() bool {
 
 // route gönderilmiş bir mesajı kuyruğa koyar: düşür? kopyala? gecikme (+sıçrama).
 // Taban gecikme her zaman net akışından çekilir (hata açık/kapalı akışı kaydırmaz).
-func (s *Sim) route(m pb.Message) {
+func (s *Sim) route(m pb.Message, mid uint64) {
 	f := s.cfg.Faults
 	base := s.randRange(s.netRng, s.cfg.Net.MinDelayMs, s.cfg.Net.MaxDelayMs)
 	active := s.faultsActive()
 	if active && f.DropPermille > 0 && s.lossRng.Int64N(1000) < f.DropPermille {
-		s.emit(Event{Node: m.From, Kind: KindDrop, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "loss"})
+		s.emit(Event{Node: m.From, Kind: KindDrop, ID: mid, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "loss"})
 		return
 	}
-	s.push(event{at: s.now + s.spike(base, active), kind: evDeliver, node: m.To, msg: m})
+	s.push(event{at: s.now + s.spike(base, active), kind: evDeliver, node: m.To, msg: m, mid: mid})
 	if active && f.DupPermille > 0 && s.lossRng.Int64N(1000) < f.DupPermille {
 		d := s.randRange(s.lossRng, s.cfg.Net.MinDelayMs, s.cfg.Net.MaxDelayMs)
-		s.emit(Event{Node: m.From, Kind: KindSend, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: m.Index, Commit: m.Commit, Note: "dup"})
-		s.push(event{at: s.now + s.spike(d, active), kind: evDeliver, node: m.To, msg: m})
+		s.msgN++
+		dmid := s.msgN
+		s.emit(Event{Node: m.From, Kind: KindSend, ID: dmid, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: m.Index, Commit: m.Commit, Note: "dup=" + strconv.FormatUint(mid, 10)})
+		s.push(event{at: s.now + s.spike(d, active), kind: evDeliver, node: m.To, msg: m, mid: dmid})
 	}
 }
 
