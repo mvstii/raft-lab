@@ -1,109 +1,57 @@
-﻿# SPEC.md — Aktif Görev: 2. Hafta · Lider seçimi (3A) + hata menüsü · etiket `v0.1-secim`
-
-Dal: `feat/hafta2-secim`. H1 tamamlandı (git geçmişi, PR #1/#2). Genel bağlam: `PROJE.md`.
-Kaynak (`plan_03_raft.pdf`): s.6 "2. Hafta — Lider seçimi (3A)" (yapılacaklar + hafta sonu kanıtı);
-s.4 kilometre taşı "Seçim (3A): 5 düğüm, rastgele ölüm/bölünme altında 1000 tohum; her term'de en fazla 1 lider"
-ve "Kendini nasıl denetlersin?"; s.3 kapsam (12 maddelik hata menüsü + 4 invariant); s.2 demo hata menüsü
-(düğüm öldür, ağ bölünmesi, gecikme 0-200 ms); Ek B s.9 klasör (`raft/election.go`, `sim/faults.go`,
-`sim/invariants.go`, `raftsim -faults`); Ek C s.10 (CI 500 tohum, etiket `v0.1-secim`). Okuma: makale §5.2, §5.4.1; Gjengset Student's Guide (seçim).
+# SPEC.md — Aktif Görev: 3. Hafta · Log çoğaltma (3B) + Şekil 8 · etiket `v0.2-kayit`
+Dal `feat/hafta3-kayit`; H2 birleşti (`v0.1-secim`). Bağlam: `PROJE.md`. Okuma: makale §5.3, §5.4.2, Şekil 7-8; Student's Guide (çoğaltma).
+Kaynak (`plan_03_raft.pdf`): s.6 "3. Hafta", s.4 kilometre taşı 3B satırı, Ek B s.9 klasör, Ek C s.10 CI/etiket. **Bu oturumda PDF açılamadı (pdftoppm yok); sayfa eşlemesi H2 SPEC'inden, metin doğrulanmadı (V1).**
 
 ## Hedef
-Rastgele seçim zaman aşımı + RequestVote + oy kuralları + kalp atışı (çekirdek, I/O'suz); simülatörde
-4'lü hata menüsü (öldür, böl, geciktir, düşür; + kopyala) ve her adımda Election Safety denetimi.
-Kanıt: 5 düğüm, 1000 tohum, 0 ihlal; ortalama seçim/failover süresi simülasyonda <1 sn.
+AppendEntries (prevLog denetimi, çelişen sonek silme, nextIndex/matchIndex), yalnızca kendi term'indeki girdiyle commit (§5.4.2), gerçek `Propose`, Committed'ın Ready'de bir kez ve sırayla çıkması. Sim'de rastgele Propose iş yükü + her adımda log invariant'ları. Şekil 8 birebir test. Kanıt: 5 düğüm, Chaos + iş yükü, 1000 tohum, 0 ihlal.
 
-## Varsayımlar (V) ve tasarım kararları (K)
-- V1 "Kalp atışı (boş AppendEntries)" → H2'de `MsgHeartbeat`/`MsgHeartbeatResp` (raftpb'de var). `MsgApp` H3'te prevLog denetimiyle gelir; H2'de boş MsgApp'ın tutarlılık kontrolü olmadan anlamı yok.
-- V2 "Gecikme 0-200 ms" → `MinDelayMs ≥ 1` kalır (H1 Validate); 200 ms'ye kadar gecikme yalnız olasılıklı "sıçrama" olarak verilir. Sabit 100-200 ms gecikme seçim zaman aşımıyla (100-200 ms) eşitlenip canlılığı öldürür.
-- V3 Plan "12 maddelik menü"yü listelemiyor; H2 alt kümesi: kill (H1), partition, delay-spike, drop, dup. Yeniden sıralama ayrı hata değil: her mesajın bağımsız gecikmesi zaten sırayı bozar (test ile kanıtlanır). Disk yazma kaybı H4.
-- K1 Rastgelelik çekirdeğe enjekte: `Config.Rand interface{ Uint64N(uint64) uint64 }` (H1 kararı); `nil` → `NewNode` hatası (sessiz sabit zaman aşımı = sonsuz bölünmüş oy). Zaman aşımı `ElectionTick + Rand.Uint64N(ElectionTick)` ∈ [ET, 2ET-1] tık; her follower/candidate geçişinde ve oy verince yeniden çekilir. Sim her enkarnasyona ayrı PCG: `rand.NewPCG(seed, raftStream + id<<32 + gen)` → tohumdan deterministik, fault/net akışlarından bağımsız.
-- K2 §5.4.1 log güncelliği H2'de YERİNDE: MsgVote `LogTerm/Index` = son girdinin term/indeksi; oy ancak `(m.LogTerm > myLastTerm) || (eşit && m.Index ≥ myLastIndex)` ise. Gerekçe: maliyeti sıfır, `Config.Entries` restore ile şimdiden test edilebilir, H3'te unutulması Lider Bütünlüğü'nü sessizce bozar.
-- K3 Gözlem için sözleşmeye `Status() Status` eklenir (yan etkisiz; `Status{ID, Term, Vote, Lead uint64; State StateType}`, `StateFollower/Candidate/Leader` + `String()`). Mesaj izinden lider çıkarımı tek düğümde (mesaj yok) ve ölü liderde yanılır. Plan "sözleşmeyi değiştirirsen önce testleri" der → önce testler, PROJE.md'ye karar satırı.
-- K4 R3: `Ready`'ye dışa kapalı `gen uint64` alanı; `node.advGen` 1'den başlar, her Advance'te artar. `Advance(r)`: `r.gen != advGen` → panic (çift Advance, Ready'siz/sıfır Ready, eski Ready). Herkese açık API değişmez.
-- K5 Ağdan gelen girdi çekirdeği panic ettirmez (aynı term'de ikinci liderin kalp atışı dahil): yok sayılır, sim invariant'ı yakalar. Panic yalnız sürücü sözleşme ihlalinde (Advance).
-- K6 Lider H2'de: no-op girdisi YOK, `Propose` hâlâ `(0,0,false)`, CheckQuorum/lease/Pre-Vote YOK (PROJE kuralı). Geçerli kalp atışına yanıt verilmez (yalnız eski term'e red); bu iz gürültüsünü yarıya indirir, eski lider yüksek term'i başka mesajla öğrenir.
-- V4 Kalıcılık: bbolt H4'te; ama sim `memDisk` (H1) öldürmede korunur ve HardState (Term, Vote) Ready ile çıkar → dirilen düğüm aynı term'de ikinci kez oy veremez. "Diske yazmadan ölme" H4 hatası; H2'de drain atomik olduğu için oluşamaz.
-- V5 Sim sabitleri değişmez: tık 10 ms, `electionTick=10`, `heartbeatTick=1` (`sim/sim.go:16-23`). Süre bütçesi (`-seeds=200` < 60 sn) aşılırsa yalnız `heartbeatTick=2` denenir, PR'da gerekçe.
+## Varsayımlar (V) ve kararlar (K) — H2'nin K1-K5'i aynen geçerli
+- V1 Plan doğrulandı (s.4: "Log eşleşmesi ve lider bütünlüğü invariant'ları 1000 tohumda temiz"; s.6 kanıt: "Bölünme + lider ölümü senaryosunda 1000 tohum temiz; Şekil 8 senaryosu test olarak var").
+- V2 Sim sabitleri (tık 10 ms, ET=10, HT=1) değişmez; süre bütçesi aşılırsa yalnız HT=2 (H2 V5).
+- K7 **No-op girdisi VAR**: `becomeLeader` `Entry{Term, Index: last+1, Data: nil}` ekler. Gerekçe: §5.4.2 nedeniyle no-op yoksa iş yükü durunca önceki term girdileri hiç commit olmaz (canlılık testleri, H6 KV, H7 ReadIndex buna dayanır). Sonuç: `Propose` boş/nil komutu reddeder `(0,0,false)`; KV boş Data'yı atlar.
+- K8 **Kalp atışı = MsgApp** (birleştirildi): lider her HT'de her peer'e `MsgApp{Index: next-1, LogTerm, Entries: log[next..] (≤64), Commit}` yollar; follower her geçerli MsgApp'a `MsgAppResp` döner (K6 "yanıt yok" kalkar). Gerekçe: kayıp/kopya altında tek tekrar yolu, ayrı heartbeat→resp→resend mantığı yok. Bedel: mesaj ×2 (R2). `MsgHeartbeat` işleyicisi H2 testleri için kalır; lider artık üretmez.
+- K9 Hızlı geri sarma conflict term ipucuyla (plan s.6 "Hızlı geri sarma (conflict term ipucu)" — KAPSAM İÇİ): redde follower `RejectHint` (=çakışan term'in ilk indeksi; log kısaysa lastIndex+1) ve `LogTerm` (=prev'deki çakışan term; log kısaysa 0) döner. Lider: `LogTerm` kendi logunda varsa `next = o term'in son indeksi+1`, yoksa `next = RejectHint`; her durumda `max(match+1, …)` ve `≤ next-1`. Redde hemen yeniden gönder; başarıda sonraki tıkı bekle. Test: `TestFastBacktrackConflictTerm` (follower'da uzun eski-term soneki → tek turda atlama), `TestFastBacktrackShortLog`, `TestFastBacktrackNeverBelowMatch`.
+- K10 Tek log: `log []Entry` + `stabled, applied` indeksleri (`unstable/committed` kalkar). Ready: `Entries=log[stabled:]`, `Committed=log[applied:commit]`, HardState Commit dahil. Advance: girdi terimi hâlâ eşleşiyorsa `stabled` ilerler; kesme `stabled=min(stabled,i-1)`.
+- K11 Yeniden başlatma: `applied=0`, ilk Ready `Committed=1..Commit`'i yeniden oynatır (sim durum makinesi uçucu; H5 snapshot değiştirir). `TestRestoreDoesNotReemit` bilinçli güncellenir: Entries/HardState yok, Committed var.
+- K12 Ağ girdisi panic etmez (K5): bozuk MsgApp (ardışık olmayan indeks, term>m.Term) ve commit edilmiş girdiyi kesecek MsgApp yanıtsız yok sayılır; sim invariant'ı yakalar.
 
-## Dosya / Satır Hedefleri (işaretlenebilir, sıralı; her adım sonunda `go test ./raft ./sim` yeşil)
-1. - [x] `raft/raft.go:40-66` `Ready`/`Advance` + `raft/node.go:35-41` gizli `gen` (K4). Test: `TestAdvanceTwicePanics`, `TestAdvanceWithoutReadyPanics`, `TestAdvanceOlderReadyOfSameGenOK`; mevcut `TestAdvanceStaleReadyPanics` korunur. Risk: DeepEqual testleri aynı gen'de eşit kalır.
-2. - [x] `raft/node.go:25-31` Node'a `Status()`; `raft/node.go:51-57` `Config.Rand`; `raft/node.go:84-89` doğrulama (Rand nil → hata). `raft/node_test.go:11-13` `baseConfig` sabit Rand ile. Test: `TestNewNodeRequiresRand`, `TestStatusFreshFollower`. Risk: `sim/sim_test.go:302-326` `fakeNode`'a `Status()` eklenmeli.
-3. - [x] `raft/election.go` (yeni): `tickElection`, `resetElectionTimer`, `becomeFollower(term, lead)`; `raft/raft.go:35` Tick yönlendirir. Test: `TestElectionTimeoutRange` (Rand=k → tam ET+k. tıkta aday), `TestTickBelowTimeoutNoReady` (`raft/node_test.go:174` `TestTickNoReady` bununla değişir: 1000 tık artık seçim başlatır).
-4. - [x] `election.go` `campaign`/`becomeCandidate`: Term++, Vote=self, sıralı peer'lere MsgVote{LogTerm, Index}; tek düğümde anında lider. Test: `TestCampaignReadyHasVoteAndMessages` (HardState{T:1,V:1} + 2 MsgVote aynı Ready'de), `TestSingleNodeBecomesLeader`.
-5. - [x] `raft/raft.go:18-33` Step: §5.1 kuralı `becomeFollower`'a taşınır; tip dağıtımı. `election.go` `handleVote` (K2). Test: `TestVoteGrantOncePerTerm`, `TestVoteIdempotentSameCandidate`, `TestVoteRejectsStaleLog` (tablo: term↓, eşit term index↓, boş log), `TestGrantResetsTimer`, `TestLowerTermVoteRejectedWithOwnTerm`.
-6. - [x] `handleVoteResp` + `becomeLeader`: `votes []int8` peer indeksli (map yok), çoğunluk `len(peers)/2+1`. Test: `TestCandidateWinsWithQuorum`, `TestDuplicateVoteRespCountedOnce`, `TestStaleTermVoteRespIgnored`, `TestRejectsDoNotElect`.
-7. - [x] Kalp atışı: lider her `HeartbeatTick`'te + seçildiği anda yayın; `handleHeartbeat`. Test: `TestLeaderHeartbeatsEveryHeartbeatTick`, `TestHeartbeatResetsFollowerTimer`, `TestCandidateStepsDownOnSameTermHeartbeat`, `TestStaleHeartbeatGetsRejectResp`, `TestLeaderStepsDownOnHigherTerm`, `TestUnknownTypesIgnored` (MsgApp/MsgHup/MsgSnap: yalnız §5.1).
-8. - [x] `sim/sim.go:129-139` `newIncarnation` Rand verir (K1); `sim/sim.go:228-271` Tick/Step sonrası `observe(id)`: Status değiştiyse `state` olayı (Term, Vote, Note `role=leader lead=3`) + invariant denetimi. `sim/trace.go:14-23` yeni Kind: `state`, `partition`, `heal`, `violation` (Event struct DEĞİŞMEZ → `TestEventExactBytes` aynı kalır).
-9. - [x] `sim/invariants.go` (yeni): ElectionSafety (sıralı `[]termLeader`, ikili arama; ölü liderin kaydı silinmez), TermMonotonic (düğüm başına, enkarnasyonlar arası), VoteOnce (aynı term'de Vote≠0 iken değişmez). İhlal → `violation` olayı + `*InvariantError{Name, TMs, Detail}`; Run hata döner. Test: `TestElectionSafetyCheckerDetects` (fakeNode ile aynı term iki lider), `TestVoteOnceCheckerDetects`, `TestTermMonotonicDetects`.
-10. - [x] `sim/faults.go` (yeni) + `sim/config.go:17-27,53-69`: `NetConfig{SpikePermille, SpikeMaxMs}`; `Faults{PartitionMeanMs, PartMinMs, PartMaxMs, DropPermille, DupPermille, UntilMs}`. Her hata kendi akışı (`partStream`, `lossStream`); kapalı hata akışından çekim yapılmaz. Bölünme: Perm ile karıştır, azınlık boyu [1, N/2], tek aktif bölünme, teslim anında denetlenir (`drop note=partition`). Test: `TestPartitionDropsCrossTraffic`, `TestDropAndDupDeterministic`, `TestFaultStreamsIndependent` (drop açık/kapalı → kill takvimi aynı), `TestReorderHappens`, `TestConfigValidate` genişler (permille 0..1000, Min≤Max, UntilMs ≤ Duration).
-11. - [x] `sim/config.go:41-50` yanına `ChaosConfig(seed)`: 5 düğüm, MaxDown 2, tüm H2 hataları (crash 2000; part 3000 / 200-2000; drop 50‰; dup 20‰; spike 50‰ ≤200 ms). `sim/sim_test.go` testleri: `TestElectionSafetyChaosSeeds` (1..seeds), `TestLivenessNoFaults` (5 düğüm, her tohum ilk lider ≤3000 ms, ortalama ≤1000 ms), `TestLivenessAfterHeal` (UntilMs=6000, t=10000'de tüm canlılar aynı Term/Lead), `TestFailoverLatency` (lideri öldür → yeni lider süresi; ortalama <1000 ms, `t.Logf` ile p50/p99).
-12. - [x] H1 testleri bilinçli güncelleme: `sim/sim_test.go:128-143` `TestLiveNodeGetsMessage` (deliver sayısı yerine t=1 MsgHeartbeat teslimi + Term ≥1), `sim/sim_test.go:98` `TestKilledNodeGetsNoMessage` gözden geçir; `sim/sim_test.go:411-422` `TestGoldenHashSeed1` yeni hash (gerekçe: seçim trafiği + `state` olayı; PR açıklamasında). Silme yok, yalnız iddia güncelleme.
-13. - [x] `cmd/raftsim/main.go:20-23` `-faults` (virgüllü: `kill,part,delay,drop,dup`, `all`, `none`; varsayılan `kill` = DefaultConfig, CI determinizm adımı değişmez); bilinmeyen öğe → çıkış 2. Çıktı satırı `main.go:64` + ` leader_ms=N` (−1: yok); `TestRunOutputFormat` regex'i güncellenir. Test: `TestRunFaultsFlag`, `TestRunBadFlags` genişler.
-14. - [x] `.github/workflows/ci.yml:26-27` sonrası: `go test ./sim -run 'Chaos|Liveness' -seeds=500`. `sim/regress_test.go:6` tabloya bulunan tohumlar (ChaosConfig ile koşar). PROJE.md: K3 sözleşme kararı + devir notu.
+## Dosya / Satır Hedefleri (sıralı; her adım sonunda `go test ./raft ./sim` yeşil)
+1. - [x] `raft/log.go` (yeni: `term(i)`, `lastIndex`, `matchTerm`, `truncateAppend`); `raft/raft.go:13-15` alanlar (K10), `raft/raft.go:66-96` Ready/Advance; `raft/election.go:71-77` lastLog; `raft/raftpb/raftpb.go:70-75` `RejectHint`. Test: `TestLogTermBounds`, `TestReadyEntriesFromStabled`, `TestAdvanceAfterTruncateKeepsUnstable`, `TestRestoreReplaysCommitted` (`raft/node_test.go:197-205` yerine). Risk: K4 gen denetimi korunmalı.
+2. - [x] `raft/replication.go` (yeni): `becomeLeader` (`raft/election.go:62-68`) next/match `[]uint64` peer indeksli + no-op; `Propose` (`raft/raft.go:66`, Data kopyalanır). Test: `TestProposeNotLeader` (`raft/node_test.go:184-195` güncel), `TestProposeEmptyRejected`, `TestLeaderAppendsNoop`, `TestSingleNodeProposeCommits`, `TestProposeCopiesData`.
+3. - [x] `bcastAppend` `raft/election.go:125-140`'ın yerine (K8). Test: `TestLeaderHeartbeatsEveryHeartbeatTick` (`raft/node_test.go:528`, MsgApp bekler), `TestAppBatchCapped64`.
+4. - [x] `handleAppend`: `raft/raft.go:39-54` dağıtım + eski term MsgApp'a red (kendi Term'i). Test: `TestAppRejectsPrevMismatch`, `TestAppTruncatesConflict`, `TestAppStaleShorterNoTruncate`, `TestAppDuplicateIdempotent`, `TestAppNeverTruncatesCommitted`, `TestAppMalformedIgnored`, `TestFollowerCommitMinLeaderCommitLastNew`, `TestCandidateStepsDownOnSameTermApp`, `TestStaleAppGetsRejectResp`; `TestUnknownTypesIgnored` (`raft/node_test.go:624`) listesinden MsgApp çıkar.
+5. - [x] `handleAppendResp` + `maybeCommit` (match kopyası sıralanır, çoğunluk indeksi, `term(N)==Term` şartı). Test: `TestAppRespMatchMonotonicReordered`, `TestRejectBacktracksWithHint`, `TestStaleRejectIgnored`, `TestCommitRequiresCurrentTerm`, `TestCommitQuorumFourNodes`.
+6. - [x] `raft/harness_test.go` (yeni; `raft/node_test.go:646` `pump` map'li → sıralı id'li ağ, `cut/heal`, `crash/restart` sahte diskle). Test: `TestFigure8` (a→e iki dal: (d) idx2 term2 asla commit edilmez ve üzerine yazılır; (e) no-op çoğunlukta → 2-3 commit, S5 seçilemez), `TestMinorityLeaderProposeNeverCommits`, `TestLogsConvergeAfterHeal`.
+7. - [x] `sim/invariants.go:30-66` + `sim/disk.go:11-29` (girdi başına FNV-64a zincir hash'i): LogMatching, StateMachineSafety, LeaderCompleteness, CommitMonotonic, ApplyOrder, LeadConsistency. Kanca: `sim/sim.go:341-343` (apply), `sim/sim.go:326` Save sonrası, `sim/sim.go:390` observe. Test: her biri için `Test<Ad>Detects` (fakeNode/elle disk).
+8. - [x] İş yükü: `sim/config.go:39-48` `Workload{ProposeMeanMs, UntilMs}` + Validate (`sim/config.go:63-91`); `sim/sim.go:20-23` `workStream`, `handle` (`sim/sim.go:256-289`) `evPropose`; `sim/trace.go:14-27` `KindPropose`. Hedef: rastgele canlı düğüm, lider değilse `Status.Lead`'e bir kez yönlen; Data `p<sayaç>`. Default 50 ms, Chaos 20 ms. Test: `TestWorkloadDeterministic`, `TestWorkloadStreamIndependent`, `TestProposalsCommitNoFaults`, `TestConfigValidate` genişler.
+9. - [x] `sim/chaos_test.go`: `TestLogSafetyChaosSeeds`, `TestFigure8ChaosSeeds` (`Figure8Config`: crash 300 ms, down 50-500, part açık, iş yükü), `TestCommitAfterHeal`. `sim/sim_test.go:434` altın hash yenilenir (gerekçe PR'da). Bulunan tohumlar `sim/regress_test.go:7`.
+10. - [x] `.github/workflows/ci.yml:26-27` 500 tohum korunur (yeni testleri kapsar); PROJE.md K7-K12 + devir notu.
 
-## Uç Durumlar (girdi → beklenen → test)
-| Durum | Beklenen | Test |
-|---|---|---|
-| İki aday aynı tıkta zaman aşımı (bölünmüş oy) | Kimse çoğunluk alamaz; yeni çekilen zaman aşımıyla tekrar; tohum aynıysa iz aynı | `TestSplitVoteResolves` (fakeRand), `TestDeterminismSeeds` |
-| Aynı term'de ikinci adaydan MsgVote | Red (Vote≠0, ≠From); HardState değişmez | `TestVoteGrantOncePerTerm` |
-| Aynı adaydan MsgVote kopyası | Yine kabul (idempotent), sayım değişmez | `TestVoteIdempotentSameCandidate`, `TestDuplicateVoteRespCountedOnce` |
-| Oy verip çöken + dirilen düğüm, aynı term'de yeni aday | Diskteki Vote korunur → red | `TestRestartKeepsVote` (sim) |
-| `m.Term < Term` MsgVote / MsgHeartbeat | Red yanıtı kendi Term'iyle; durum aynı | `TestLowerTermVoteRejectedWithOwnTerm`, `TestStaleHeartbeatGetsRejectResp` |
-| `m.Term < Term` yanıt (VoteResp/HeartbeatResp) | Yok sayılır | `TestStaleTermVoteRespIgnored` |
-| `m.Term > Term` (her tip) | Follower, Term=m.Term, Vote=0, Lead=From yalnız heartbeat'te; zaman aşımı yeniden çekilir | `TestLeaderStepsDownOnHigherTerm`, mevcut `TestStepHigherTermClearsVote` |
-| Aynı term'de adaya heartbeat | Follower, Lead=From, Term aynı, Vote korunur | `TestCandidateStepsDownOnSameTermHeartbeat` |
-| Aynı term'de lidere başka liderden heartbeat | Yok say (K5); sim `ElectionSafety` ihlali raporlar | `TestElectionSafetyCheckerDetects` |
-| Aday log'u eski (§5.4.1; boş log dahil) | Red; boş-boş karşılaştırmada kabul | `TestVoteRejectsStaleLog` |
-| Geçerli heartbeat | `electionElapsed=0`; yanıt yok | `TestHeartbeatResetsFollowerTimer` |
-| Tek düğümlü küme | İlk zaman aşımında lider, mesaj yok, HardState{T:1,V:1} | `TestSingleNodeBecomesLeader` |
-| 2 düğüm, biri ölü/bölünmüş | Lider yok (çoğunluk 2); güvenlik bozulmaz | `TestElectionSafetyChaosSeeds` (Nodes=2 alt durumu) |
-| Ağ bölünmesi 2-3 → iyileşme | Azınlık term şişirir (Pre-Vote yok), iyileşince yeniden seçim; sonunda tek lider | `TestLivenessAfterHeal` |
-| Uçuştaki mesaj bölünme başlarken | Teslim anında taraf farklıysa `drop note=partition` | `TestPartitionDropsCrossTraffic` |
-| Kopya / gecikme sıçraması / sıra bozulması | Kopyalar bağımsız gecikir; durum makinesi idempotent | `TestDropAndDupDeterministic`, `TestReorderHappens` |
-| Ölü lider, aynı term'de yeni lider | Kayıt silinmediği için ihlal yakalanır | `TestElectionSafetyCheckerDetects` |
-| `Advance` iki kez / `Advance(Ready{})` | panic `raft: Advance with stale Ready` | `TestAdvanceTwicePanics`, `TestAdvanceWithoutReadyPanics` |
-| Lider `Propose` | `(0,0,false)` (H3) | `TestProposeNoLeader` güncel |
-| Taşma | Term uint64; `electionElapsed` her resetle sıfır; liderin seçim sayacı işlemez; termLeader dilimi yalnız seçilen lider sayısı kadar | — |
+## Uç Durumlar (girdi → beklenen)
+- prev > lastIndex → red, hint=lastIndex+1, LogTerm=0; prev term farklı → red, hint=o term'in ilk indeksi, LogTerm=o term (K9); lider next'i ≥match+1'e sarar. prev=0 → her zaman eşleşir.
+- Çelişen sonek → ilk farklı term'den kes + ekle; aynı term'li kısa/eski MsgApp → kesme YOK. Kesim ≤commit → yok say (K12).
+- Yinelenen/sıra bozuk MsgAppResp → `match=max`, `next=max(next,match+1)`; red yalnız `m.Index==next-1` ise işlenir.
+- Başarı yanıtı `Index = m.Index+len(Entries)` (follower lastIndex DEĞİL: doğrulanmamış kuyruk sayılmaz).
+- Follower commit = `min(m.Commit, m.Index+len(Entries))`, asla azalmaz. Lider eski term girdisini sayarak commit etmez (Şekil 8).
+- Lider değil / boş komut Propose → `(0,0,false)`, Ready boş. Azınlıktaki lider: Propose ok ama commit yok; yeni lider gelince kesilir.
+- Çökme/diriliş: memDisk entries+HardState korunur; Committed yeniden oynar (K11), ApplyOrder enkarnasyon başına sıfırlanır.
+- Taşma: indeks/term uint64; `m.Index+len` yalnız `m.Index≤lastIndex` sonrası hesaplanır. Data paylaşımı: Propose kopyalar, kimse mutasyon yapmaz.
 
 ## Bileşen Hiyerarşisi / Veri Akışı
-`sim.handle(evTick)` → artan id ile `Tick()` → `observe(id)` (Status farkı → `state`; invariant'lar) → `drain(id)`: Ready → `disk.Save` (Term/Vote) → `persist` → her mesaj `send` + `faults.route` (drop? dup? gecikme+sıçrama) → `evDeliver` → teslimde bölünme/ölü denetimi → `Step` → `observe` → `drain`.
-Çekirdek içi: `Step` → §5.1 (`becomeFollower`) → tip: `handleVote` | `handleVoteResp` | `handleHeartbeat` | yok say (`MsgHeartbeatResp` geçerliyse yok sayılır, K6). `Tick` → follower/aday: `tickElection` → `campaign`; lider: `tickHeartbeat`. Mesajlar sıralı peer döngüsüyle `msgs`'e eklenir.
-RNG akışları: fault (kill, H1), net (gecikme, H1), part, loss, raft/düğüm/enkarnasyon — hepsi `seed`'den, birbirinden bağımsız.
+`evPropose` → `Propose` → `drain`: Ready{HardState(Commit), Entries} → `memDisk.Save` (+zincir hash, LogMatching) → Messages → Committed (`apply`, SMSafety/ApplyOrder) → Advance. Lider: Tick → `bcastAppend`; `MsgAppResp` → match/next → `maybeCommit`. Follower: `MsgApp` → `handleAppend` → `MsgAppResp`. RNG akışları: fault, net, part, loss, spike, raft, **work** — birbirinden bağımsız.
 
-## Invariant'lar
-- I1 Election Safety (§5.2): her term'de en çok bir lider — her `Tick`/`Step` sonrası, tüm geçmiş üzerinden.
-- I2 TermMonotonic: düğümün Term'i (ölüm/diriliş dahil) azalmaz. I3 VoteOnce: bir term'de Vote bir kez atanır.
-- L1 Canlılık (yalnız ölçülen, güvenlik değil): hatasız 5 düğümde ilk lider ≤3000 ms (ortalama ≤1000); hatalar `UntilMs`'de durduktan ≤4000 ms sonra tek, herkesçe bilinen lider. Hatalar sürerken canlılık iddia edilmez (FLP); yalnız istatistik.
+## Invariant'lar (sim, her Step/Tick/drain)
+I1 ElectionSafety, I2 TermMonotonic, I3 VoteOnce (H2) · I4 LogMatching: (index, term) aynı → zincir hash aynı · I5 LeaderCompleteness: yeni lider T, `committedAt<T` her girdiyi aynı term'le içerir · I6 StateMachineSafety: indeks başına tek (term, Data hash) · I7 CommitMonotonic (diskteki Commit, enkarnasyonlar arası) · I8 ApplyOrder (art arda, bir kez) · I9 LeadConsistency (follower Lead = o term'in kayıtlı lideri).
 
-## Hata menüsü (H2)
-| Hata | Plan | Parametre | Varsayılan (Chaos) |
-|---|---|---|---|
-| Düğüm öldür/dirilt | s.2, s.6 | CrashMeanMs, Down[Min,Max], MaxDown | 2000; 200-1500; (N-1)/2 |
-| Ağ bölünmesi | s.2, s.6 | PartitionMeanMs, Part[Min,Max]Ms | 3000; 200-2000 |
-| Gecikme (+sıçrama ≤200 ms) | s.2 | Min/MaxDelayMs, SpikePermille, SpikeMaxMs | 1-15; 50‰; 200 |
-| Mesaj düşür | s.6 | DropPermille | 50‰ |
-| Mesaj kopyala (+sıra bozma) | görev | DupPermille | 20‰ |
-| Tümünü durdur | canlılık | UntilMs (0 = hiç) | 0 |
+## Riskler / Kapsam dışı
+R1 Altın hash ve H2 heartbeat testleri değişir (bilinçli, test silinmez). R2 MsgApp+resp trafiği ×2 → `-seeds=200` <60 sn tehlikede; ölç, aşarsa HT=2. R3 I5 için `committedAt` liderin Commit'i ilk aştığı term'dir; yanlış tanım sahte ihlal üretir. R4 Map/float yok; match sıralaması kopya üstünde.
+Kapsam dışı: snapshot/sıkıştırma (H5), bbolt ve yazma kaybı (H4), inflight akış kontrolü, CheckQuorum/Pre-Vote/ReadIndex, üyelik, KV (H6).
 
-## Riskler
-- R1 Golden hash ve H1 testleri kırılır (seçim trafiği). Bilinçli güncelleme; kırılan her testin gerekçesi PR'da, test silinmez.
-- R2 Sözleşme değişikliği (`Status`, `Config.Rand`): H7 gRPC kabuğu ve sahte düğümler etkilenir; önce testler.
-- R3 Determinizm kaçağı: oy sayımında map, `votes` için map range, sim'de map'li lider tablosu → sıralı dilim; float yok (permille tamsayı).
-- R4 Canlılık testi kırılganlığı: nadir tohumda art arda bölünmüş oy sınırı aşabilir → sınır cömert (3000 ms), aşan tohum regress'e girer ve incelenir (ihlal değil).
-- R5 Süre bütçesi: 5 düğüm × heartbeatTick=1 izi büyütür; `-seeds=200` <60 sn hedef (V5).
-
-## Kapsam dışı
-Log çoğaltma/MsgApp/commit (H3), no-op girdisi, Propose; Pre-Vote, CheckQuorum, lease, ReadIndex (MVP sonrası); bbolt ve "diske yazmadan ölme" (H4); iz görüntüleyici (H4); bug bayrakları ve gecelik 10k (H5); asimetrik/tek yönlü bölünme.
-
-## Tehdit Modeli (STRIDE — yeni dış girdi: `-faults` bayrağı; ağ girdisi Step)
-- S: yerel CLI, kimlik yok. T: iz değişirse hash tutmaz. R: stdout'ta seed+hash+leader_ms.
-- I: ize yol/saat/host yazılmaz (H1 kuralı). D: permille/süre Validate'te sınırlı; Step hiçbir ağ girdisinde panic etmez (K5).
-- E: yetki değişmez; Bizans girdisi kapsam dışı.
+## Tehdit Modeli (STRIDE — Step'e girdili MsgApp)
+S kimlik yok (Bizans kapsam dışı). T bozuk/ardışık olmayan Entries yok sayılır. R iz: propose/apply olayları. I ize Data yazılmaz (yalnız indeks/term). D toplu ≤64 girdi, panic yok (K12). E değişmez.
 
 ## Kabul Kriterleri / Bitti tanımı
-- [ ] Yukarıdaki tüm testler yeşil: `go test ./...`; `go test -race ./...` (WSL2/CI).
-- [ ] `go test ./raft ./sim -seeds=200` yeşil (commit öncesi; pre-commit kancası).
-- [ ] Hafta sonu kanıtı: `go test ./sim -run Chaos -seeds=1000` → 0 ihlal; `TestFailoverLatency`/`TestLivenessNoFaults` ortalama <1 sn; değerler (p50/p99) README "Hafta 2" bölümüne + grafik (CSV/ASCII histogram).
-- [ ] Determinizm: aynı tohum iki koşu → aynı hash (ChaosConfig dahil); `TestGoldenHashSeed1` yeni değer, gerekçe PR'da; `raft/imports_test.go` yeşil (çekirdekte math/rand yok).
-- [ ] CI yeşil (gofmt, vet, race, 500 tohum, Chaos/Liveness 500 tohum, determinizm `cmp`).
-- [ ] PR birleşti → `main`'de etiket `v0.1-secim`; PROJE.md tablo/karar/devir notu güncel; bulunan tohumlar `sim/regress_test.go`'da.
+- [ ] Tüm testler yeşil: `go test ./...`, `go test -race ./...` (WSL2/CI); `-seeds=200` <60 sn.
+- [ ] `go test ./sim -run 'LogSafety|Figure8' -seeds=1000` → 0 ihlal; `TestFigure8` yeşil; commit gecikmesi p50/p99 README "Hafta 3".
+- [ ] Determinizm: aynı tohum iki koşu aynı hash; yeni altın hash gerekçeli; `raft/imports_test.go` yeşil.
+- [ ] CI yeşil → PR birleşti → `main`'de etiket `v0.2-kayit`; PROJE.md güncel.

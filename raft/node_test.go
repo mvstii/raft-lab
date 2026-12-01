@@ -137,7 +137,7 @@ func TestStepLowerOrEqualTermNoChange(t *testing.T) {
 	c.HardState = pb.HardState{Term: 4}
 	n := mustNode(t, c)
 	for _, term := range []uint64{0, 3, 4} {
-		if err := n.Step(pb.Message{Type: pb.MsgApp, From: 2, To: 1, Term: term}); err != nil {
+		if err := n.Step(pb.Message{Type: pb.MsgHup, From: 2, To: 1, Term: term}); err != nil {
 			t.Fatal(err)
 		}
 		if r := n.Ready(); !r.IsEmpty() {
@@ -181,7 +181,7 @@ func TestTickBelowTimeoutNoReady(t *testing.T) {
 	}
 }
 
-func TestProposeNoLeader(t *testing.T) {
+func TestProposeNotLeader(t *testing.T) {
 	n := mustNode(t, baseConfig())
 	for _, cmd := range [][]byte{nil, []byte("x")} {
 		i, term, ok := n.Propose(cmd)
@@ -194,13 +194,21 @@ func TestProposeNoLeader(t *testing.T) {
 	}
 }
 
-func TestRestoreDoesNotReemit(t *testing.T) {
+func TestRestoreReplaysCommitted(t *testing.T) {
 	c := baseConfig()
 	c.HardState = pb.HardState{Term: 2, Vote: 3, Commit: 1}
 	c.Entries = []Entry{{Term: 1, Index: 1, Data: []byte("a")}, {Term: 2, Index: 2}}
 	n := mustNode(t, c)
+	r := n.Ready()
+	if !pb.IsEmptyHardState(r.HardState) || len(r.Entries) != 0 || len(r.Messages) != 0 {
+		t.Fatalf("restored node re-emitted persisted state: %+v", r)
+	}
+	if !reflect.DeepEqual(r.Committed, c.Entries[:1]) {
+		t.Fatalf("Committed = %+v, want entry 1 replayed (K11)", r.Committed)
+	}
+	n.Advance(r)
 	if r := n.Ready(); !r.IsEmpty() {
-		t.Fatalf("restored node emitted: %+v", r)
+		t.Fatalf("replay repeated: %+v", r)
 	}
 }
 
@@ -344,7 +352,9 @@ func TestSingleNodeBecomesLeader(t *testing.T) {
 	n := mustNode(t, c)
 	tickN(n, 10)
 	r := n.Ready()
-	if r.HardState != (pb.HardState{Term: 1, Vote: 1}) || len(r.Messages) != 0 {
+	// K7: lider no-op ekler; tek düğümde hemen commit olur (Commit 1).
+	if r.HardState != (pb.HardState{Term: 1, Vote: 1, Commit: 1}) || len(r.Messages) != 0 ||
+		len(r.Entries) != 1 || len(r.Committed) != 1 {
 		t.Fatalf("Ready = %+v", r)
 	}
 	if st := n.Status(); st.State != StateLeader || st.Lead != 1 || st.Term != 1 {
@@ -531,8 +541,8 @@ func TestLeaderHeartbeatsEveryHeartbeatTick(t *testing.T) {
 	want := func(r Ready) {
 		t.Helper()
 		exp := []pb.Message{
-			{Type: pb.MsgHeartbeat, From: 1, To: 2, Term: 1},
-			{Type: pb.MsgHeartbeat, From: 1, To: 3, Term: 1},
+			{Type: pb.MsgApp, From: 1, To: 2, Term: 1, Entries: []Entry{{Term: 1, Index: 1}}},
+			{Type: pb.MsgApp, From: 1, To: 3, Term: 1, Entries: []Entry{{Term: 1, Index: 1}}},
 		}
 		if !reflect.DeepEqual(r.Messages, exp) {
 			t.Fatalf("Messages = %+v", r.Messages)
@@ -622,7 +632,7 @@ func TestLeaderStepsDownOnHigherTerm(t *testing.T) {
 }
 
 func TestUnknownTypesIgnored(t *testing.T) {
-	for _, ty := range []pb.MessageType{pb.MsgApp, pb.MsgHup, pb.MsgSnap} {
+	for _, ty := range []pb.MessageType{pb.MsgHup, pb.MsgSnap} {
 		n := mustNode(t, baseConfig())
 		if r := step(t, n, pb.Message{Type: ty, From: 2, To: 1, Term: 0}); !r.IsEmpty() {
 			t.Fatalf("%v at same term changed state: %+v", ty, r)

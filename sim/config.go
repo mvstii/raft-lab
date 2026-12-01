@@ -36,6 +36,13 @@ type Faults struct {
 	UntilMs         int64 // >0: bu andan sonra yeni hata yok, bölünme biter (0 → hiç durma)
 }
 
+// Workload istemci önerisi (Propose) takvimi. ProposeMeanMs=0 → kapalı.
+// UntilMs: 0 → koşunun tamamı boyunca öner; >0 → bu andan (ms) sonra yeni öneri yok.
+type Workload struct {
+	ProposeMeanMs int64 // iki öneri arası [1, 2*mean] ms (ortalama ≈ mean)
+	UntilMs       int64
+}
+
 // Config simülasyon yapılandırması.
 type Config struct {
 	Seed       uint64
@@ -43,6 +50,7 @@ type Config struct {
 	DurationMs int64
 	Net        NetConfig
 	Faults     Faults
+	Workload   Workload
 	// NewNode düğüm fabrikasıdır; nil ise raft.NewNode.
 	NewNode func(raft.Config) (raft.Node, error)
 }
@@ -56,6 +64,7 @@ func DefaultConfig(seed uint64) Config {
 		DurationMs: 10_000,
 		Net:        NetConfig{MinDelayMs: 1, MaxDelayMs: 15},
 		Faults:     Faults{CrashMeanMs: 2000, DownMinMs: 200, DownMaxMs: 1500, MaxDown: (nodes - 1) / 2},
+		Workload:   Workload{ProposeMeanMs: 50},
 	}
 }
 
@@ -84,6 +93,10 @@ func (c Config) Validate() error {
 		return errors.New("sim: need 1 <= PartMinMs <= PartMaxMs <= 86400000 when PartitionMeanMs > 0")
 	case c.Faults.UntilMs < 0 || c.Faults.UntilMs > c.DurationMs:
 		return errors.New("sim: UntilMs must be in [0,DurationMs]")
+	case c.Workload.ProposeMeanMs < 0 || c.Workload.ProposeMeanMs > maxDurationMs:
+		return errors.New("sim: ProposeMeanMs must be in [0,86400000]")
+	case c.Workload.UntilMs < 0 || c.Workload.UntilMs > c.DurationMs:
+		return errors.New("sim: Workload.UntilMs must be in [0,DurationMs]")
 	case c.Faults.MaxDown < 0 || c.Faults.MaxDown >= c.Nodes:
 		return errors.New("sim: MaxDown must be in [0,Nodes)")
 	}
@@ -103,5 +116,16 @@ func ChaosConfig(seed uint64) Config {
 			PartitionMeanMs: 3000, PartMinMs: 200, PartMaxMs: 2000,
 			DropPermille: 50, DupPermille: 20,
 		},
+		Workload: Workload{ProposeMeanMs: 20},
 	}
+}
+
+// Figure8Config Şekil 8 türü çökme/bölünme baskısı: 5 düğüm, ~300 ms'de bir çökme,
+// 50-500 ms kapalı kalma, bölünme ve iş yükü açık.
+func Figure8Config(seed uint64) Config {
+	c := ChaosConfig(seed)
+	c.Faults.CrashMeanMs = 300
+	c.Faults.DownMinMs, c.Faults.DownMaxMs = 50, 500
+	c.Faults.MaxDown = 2
+	return c
 }

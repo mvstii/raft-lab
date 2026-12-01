@@ -59,21 +59,10 @@ func (n *node) becomeCandidate() {
 	n.resetElectionTimer()
 }
 
-func (n *node) becomeLeader() {
-	n.state = StateLeader
-	n.lead = n.id
-	n.heartbeatElapsed = 0
-	n.votes = nil
-	n.bcastHeartbeat()
-}
-
 // lastLog son log girdisinin term ve indeksini döner (boş log: 0, 0).
 func (n *node) lastLog() (term, index uint64) {
-	if len(n.log) == 0 {
-		return 0, 0
-	}
-	e := n.log[len(n.log)-1]
-	return e.Term, e.Index
+	index = n.lastIndex()
+	return n.term(index), index
 }
 
 // handleVote §5.2 + §5.4.1 (K2). m.Term == n.hs.Term varsayılır.
@@ -126,16 +115,7 @@ func (n *node) tickHeartbeat() {
 	n.heartbeatElapsed++
 	if n.heartbeatElapsed >= n.heartbeatTick {
 		n.heartbeatElapsed = 0
-		n.bcastHeartbeat()
-	}
-}
-
-func (n *node) bcastHeartbeat() {
-	for _, p := range n.peers {
-		if p == n.id {
-			continue
-		}
-		n.msgs = append(n.msgs, pb.Message{Type: pb.MsgHeartbeat, From: n.id, To: p, Term: n.hs.Term})
+		n.bcastAppend()
 	}
 }
 

@@ -21,6 +21,7 @@ const (
 	faultStream   = 0x6661756c74 // "fault"
 	netStream     = 0x6e6574     // "net"
 	raftStream    = 0x72616674   // "raft"
+	workStream    = 0x776f726b   // "work"
 )
 
 // Result bir koşunun özeti. Events iz satırı sayısıdır.
@@ -56,6 +57,8 @@ type Sim struct {
 	partRng  *rand.Rand
 	lossRng  *rand.Rand
 	spikeRng *rand.Rand
+	workRng  *rand.Rand
+	propN    uint64 // öneri deneme sayacı (Data = p<propN>)
 	part     []bool // aktif bölünmede azınlık tarafı (indeks id-1); nil → yok
 	peers    []uint64
 	nodes    []raft.Node // ölü düğüm nil
@@ -85,6 +88,7 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 		partRng:  newStream(cfg.Seed, partStream),
 		lossRng:  newStream(cfg.Seed, lossStream),
 		spikeRng: newStream(cfg.Seed, spikeStream),
+		workRng:  newStream(cfg.Seed, workStream),
 		nodes:    make([]raft.Node, cfg.Nodes),
 		disks:    make([]memDisk, cfg.Nodes),
 		ticks:    make([]uint64, cfg.Nodes),
@@ -113,6 +117,9 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 	}
 	if s.partitionEnabled() {
 		s.push(event{at: s.nextPartitionAt(), kind: evPartition})
+	}
+	if cfg.Workload.ProposeMeanMs > 0 {
+		s.scheduleProposal()
 	}
 	return s, s.err
 }
@@ -151,6 +158,7 @@ func (s *Sim) push(e event) {
 
 func (s *Sim) newIncarnation(id uint64) (raft.Node, error) {
 	d := &s.disks[id-1]
+	s.inv.resetApply(id)
 	return s.cfg.NewNode(raft.Config{
 		ID:            id,
 		Peers:         s.peers,
@@ -279,6 +287,8 @@ func (s *Sim) handle(e event) error {
 		s.startPartition()
 	case evHeal:
 		s.heal()
+	case evPropose:
+		return s.propose()
 	case evRevive:
 		if s.nodes[e.node-1] != nil || s.gen[e.node-1] != e.gen {
 			return nil // elle diriltildi ya da arada yeniden öldürüldü (başka ölümün olayı)
@@ -323,7 +333,19 @@ func (s *Sim) drain(id uint64) error {
 		if i > maxDrainLoops {
 			return errors.New("sim: ready did not converge")
 		}
+		prevCommit := s.disks[id-1].hs.Commit
 		if err := s.disks[id-1].Save(r); err != nil {
+			return err
+		}
+		var firstNew uint64
+		if len(r.Entries) > 0 {
+			firstNew = r.Entries[0].Index
+		}
+		nCommitted := len(s.inv.committed)
+		if name, detail := s.inv.afterSave(id, s.disks, prevCommit, n.Status().Term, firstNew); name != "" {
+			return s.violate(id, n.Status().Term, name, detail)
+		}
+		if err := s.checkLateCommits(nCommitted); err != nil {
 			return err
 		}
 		if !pb.IsEmptyHardState(r.HardState) || len(r.Entries) > 0 {
@@ -340,6 +362,9 @@ func (s *Sim) drain(id uint64) error {
 		}
 		for _, e := range r.Committed {
 			s.emit(Event{Node: id, Kind: KindApply, Term: e.Term, Index: e.Index})
+			if name, detail := s.inv.onApply(id, e); name != "" {
+				return s.violate(id, n.Status().Term, name, detail)
+			}
 		}
 		n.Advance(r)
 	}
@@ -388,8 +413,37 @@ func (s *Sim) observe(id uint64) error {
 		s.leaderMs = s.now
 	}
 	if name, detail := s.inv.check(id, st); name != "" {
-		s.emit(Event{Node: id, Kind: KindViolation, Term: st.Term, Note: name + ": " + detail})
-		return &InvariantError{Name: name, TMs: s.now, Detail: detail}
+		return s.violate(id, st.Term, name, detail)
+	}
+	if st.State == raft.StateLeader {
+		if name, detail := s.inv.leaderComplete(id, &s.disks[id-1], st.Term, 0); name != "" {
+			return s.violate(id, st.Term, name, detail)
+		}
+	}
+	return nil
+}
+
+func (s *Sim) violate(id, term uint64, name, detail string) error {
+	s.emit(Event{Node: id, Kind: KindViolation, Term: term, Note: name + ": " + detail})
+	return &InvariantError{Name: name, TMs: s.now, Detail: detail}
+}
+
+// checkLateCommits I5 geç commit: from'dan sonra eklenen commit kayıtlarını, o an canlı
+// her lidere karşı denetler (seçimden sonra eski term'de commit edilen girdi).
+func (s *Sim) checkLateCommits(from int) error {
+	if len(s.inv.committed) == from {
+		return nil
+	}
+	for _, pid := range s.peers {
+		n := s.nodes[pid-1]
+		if n == nil {
+			continue
+		}
+		if st := n.Status(); st.State == raft.StateLeader {
+			if name, detail := s.inv.leaderComplete(pid, &s.disks[pid-1], st.Term, from); name != "" {
+				return s.violate(pid, st.Term, name, detail)
+			}
+		}
 	}
 	return nil
 }

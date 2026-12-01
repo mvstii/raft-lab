@@ -22,9 +22,9 @@ jobs:
       - name: vet
         run: go vet ./...
       - name: test (race)
-        run: go test -race ./...
+        run: go test -race -timeout 20m ./...
       - name: sim (500 tohum)
-        run: go test ./sim -seeds=500
+        run: go test ./sim -seeds=500 -timeout 20m
       - name: determinizm (seed 1, iki koşu)
         run: |
           go build -o bin/raftsim ./cmd/raftsim
