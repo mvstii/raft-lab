@@ -98,6 +98,7 @@ func parseFaults(s string) (map[string]bool, error) {
 // faultConfig ChaosConfig'in seçilmeyen hatalarını kapatır; yalnız "kill" = DefaultConfig.
 func faultConfig(seed uint64, sel map[string]bool) sim.Config {
 	c := sim.ChaosConfig(seed)
+	c.Workload = sim.DefaultConfig(seed).Workload // iş yükü hata değil: seçimden bağımsız varsayılan
 	if !sel["kill"] {
 		c.Faults.CrashMeanMs, c.Faults.DownMinMs, c.Faults.DownMaxMs = 0, 0, 0
 	}
