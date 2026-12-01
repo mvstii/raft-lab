@@ -13,7 +13,7 @@ func put(t *testing.T, d *memDisk, from, commit uint64, terms []uint64, data ...
 	for i, tm := range terms {
 		r.Entries = append(r.Entries, raft.Entry{Term: tm, Index: from + uint64(i), Data: []byte(data[i])})
 	}
-	if err := d.Save(r); err != nil {
+	if err := d.Save(r.HardState, r.Entries); err != nil {
 		t.Fatal(err)
 	}
 }

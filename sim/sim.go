@@ -334,7 +334,7 @@ func (s *Sim) drain(id uint64) error {
 			return errors.New("sim: ready did not converge")
 		}
 		prevCommit := s.disks[id-1].hs.Commit
-		if err := s.disks[id-1].Save(r); err != nil {
+		if err := s.disks[id-1].Save(r.HardState, r.Entries); err != nil {
 			return err
 		}
 		var firstNew uint64
