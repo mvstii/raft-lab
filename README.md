@@ -61,7 +61,7 @@ etrafına giydirilen bir kabuktur.
 |---|---|---|
 | 1 | İskelet ve sahte dünya | ✅ |
 | 2 | Lider seçimi (3A) · `v0.1-secim` | ✅ |
-| 3 | Log çoğaltma (3B) · `v0.2-kayit` | ☐ |
+| 3 | Log çoğaltma (3B) · `v0.2-kayit` | ✅ |
 | 4 | Kalıcılık (3C) + iz görüntüleyici | ☐ |
 | 5 | Snapshot (3D) + bug enjeksiyonu | ☐ |
 | 6 | KV + porcupine | ☐ |
@@ -71,6 +71,12 @@ etrafına giydirilen bir kabuktur.
 ## Bu hafta öğrendiğim
 
 <!-- Her Cumartesi 3 cümle. En yeni üstte. -->
+
+### Hafta 3
+- §5.4.2 (lider yalnız kendi term'indeki girdiyi sayarak commit eder) olmadan Şekil 8 senaryosunda commit edilmiş girdi üzerine yazılıyor; `TestFigure8` bunu mutasyonla yakaladı.
+- Kalp atışını MsgApp ile birleştirmek kayıp/kopya altında tek bir tekrar yolu bıraktı; bedeli iki kat mesaj.
+- Log eşleşmesini her düğüm çifti için girdi girdi karşılaştırmak yerine FNV zincir hash'iyle denetlemek invariant'ı ucuzlattı.
+- 5 düğüm, ölüm + bölünme + kayıp + kopya + iş yükü altında 1000 tohum: 0 invariant ihlali; commit gecikmesi p50/p99 = 21/275 ms (Şekil 8 yapılandırması: 22/243 ms).
 
 ### Hafta 2
 - Seçim zaman aşımının rastgeleliğini çekirdeğe dışarıdan (tohumdan türetilen PCG) vermek, bölünmüş oyları hem seyrek hem tekrar üretilebilir yaptı.

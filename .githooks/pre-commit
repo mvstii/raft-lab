@@ -31,8 +31,13 @@ if ! go vet ./...; then
   exit 1
 fi
 
-if ! go test ./raft ./sim -seeds=200; then
-  echo "🚫 [PRE-COMMIT]: go test ./raft ./sim -seeds=200 başarısız." >&2
+if ! go test ./...; then
+  echo "🚫 [PRE-COMMIT]: go test ./... başarısız." >&2
+  exit 1
+fi
+
+if ! go test ./sim -seeds=200; then
+  echo "🚫 [PRE-COMMIT]: go test ./sim -seeds=200 başarısız." >&2
   exit 1
 fi
 exit 0
