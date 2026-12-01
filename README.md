@@ -62,7 +62,7 @@ etrafına giydirilen bir kabuktur.
 | 1 | İskelet ve sahte dünya | ✅ |
 | 2 | Lider seçimi (3A) · `v0.1-secim` | ✅ |
 | 3 | Log çoğaltma (3B) · `v0.2-kayit` | ✅ |
-| 4 | Kalıcılık (3C) + iz görüntüleyici | ☐ |
+| 4 | Kalıcılık (3C) + iz görüntüleyici | ✅ |
 | 5 | Snapshot (3D) + bug enjeksiyonu | ☐ |
 | 6 | KV + porcupine | ☐ |
 | 7 | Gerçek ağ (gRPC) | ☐ |
@@ -71,6 +71,13 @@ etrafına giydirilen bir kabuktur.
 ## Bu hafta öğrendiğim
 
 <!-- Her Cumartesi 3 cümle. En yeni üstte. -->
+
+### Hafta 4
+<!-- TASLAK: kendi cümlelerinle düzenle; 30 sn görüntüleyici kaydı eklenecek. -->
+- Kalıcılığı çökme anına göre sınamak için düğümü Ready'nin ortasında (diske yazmadan önce, yazdıktan sonra, mesajların bir kısmını gönderdikten sonra) öldüren bir hata ekledim; 1000 tohumda 0 ihlal.
+- "Göndermeden önce diske yaz" kuralını (I10) her mesajda gönderenin diskine karşı denetliyorum; kuralı bozan bir test bayrağı ilk tohumda yakalanıyor.
+- Darboğaz iz yazımıydı: `json.Marshal` ile bayt-özdeş elle kodlayıcı (fuzz ile doğrulandı) commit öncesi testi ~60 sn'den ~21 sn'ye indirdi (yeni çökme testleriyle bugün ~28 sn).
+- Tek dosyalık `viewer/index.html` JSONL izini düğüm şeritleri ve mesaj oklarıyla gösteriyor; mesajlar artık iz içinde kimlikle eşleşiyor (iz formatı v=2).
 
 ### Hafta 3
 - §5.4.2 (lider yalnız kendi term'indeki girdiyi sayarak commit eder) olmadan Şekil 8 senaryosunda commit edilmiş girdi üzerine yazılıyor; `TestFigure8` bunu mutasyonla yakaladı.

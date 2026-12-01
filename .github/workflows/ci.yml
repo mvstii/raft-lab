@@ -17,6 +17,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - name: go mod verify
+        run: go mod verify
       - name: gofmt
         run: test -z "$(gofmt -l .)"
       - name: vet
