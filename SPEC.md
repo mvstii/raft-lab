@@ -1,57 +1,57 @@
-# SPEC.md — Aktif Görev: 3. Hafta · Log çoğaltma (3B) + Şekil 8 · etiket `v0.2-kayit`
-Dal `feat/hafta3-kayit`; H2 birleşti (`v0.1-secim`). Bağlam: `PROJE.md`. Okuma: makale §5.3, §5.4.2, Şekil 7-8; Student's Guide (çoğaltma).
-Kaynak (`plan_03_raft.pdf`): s.6 "3. Hafta", s.4 kilometre taşı 3B satırı, Ek B s.9 klasör, Ek C s.10 CI/etiket. **Bu oturumda PDF açılamadı (pdftoppm yok); sayfa eşlemesi H2 SPEC'inden, metin doğrulanmadı (V1).**
+# SPEC.md — Aktif Görev: 4. Hafta · Kalıcılık (3C) + iz görüntüleyici
+Dal `feat/hafta4-kalicilik`; H3 birleşti (`v0.2-kayit`). Bağlam: `PROJE.md`. Okuma: makale §5.6, bbolt README. Kaynak `plan_03_raft.pdf` 4. Hafta: "HardState + girdileri bbolt'a yaz (gönderimden önce!); çökme: düğüm diske yazmadan ölebilir; HTML iz görüntüleyici: zaman çizelgesi, düğüm durumları, mesaj okları". Kanıt: görüntüleyicide bir lider değişimini adım adım gösteren 30 sn ekran kaydı (kullanıcı çeker).
 
 ## Hedef
-AppendEntries (prevLog denetimi, çelişen sonek silme, nextIndex/matchIndex), yalnızca kendi term'indeki girdiyle commit (§5.4.2), gerçek `Propose`, Committed'ın Ready'de bir kez ve sırayla çıkması. Sim'de rastgele Propose iş yükü + her adımda log invariant'ları. Şekil 8 birebir test. Kanıt: 5 düğüm, Chaos + iş yükü, 1000 tohum, 0 ihlal.
+Depolama arayüzü + bbolt deposu (tek tx, atomik), sim'de "Ready alındı, diske yazılmadan/yarı gönderimde öldü" hatası ve gönderim-öncesi-kalıcılık invariant'ı; mesaj kimlikli iz + tek dosyalık HTML görüntüleyici. Kanıt: `PersistCrash` 1000 tohum 0 ihlal; mutasyon (Save'den önce gönder) yakalanır. (5000 tohum 3C kilometre taşı H5.)
 
-## Varsayımlar (V) ve kararlar (K) — H2'nin K1-K5'i aynen geçerli
-- V1 Plan doğrulandı (s.4: "Log eşleşmesi ve lider bütünlüğü invariant'ları 1000 tohumda temiz"; s.6 kanıt: "Bölünme + lider ölümü senaryosunda 1000 tohum temiz; Şekil 8 senaryosu test olarak var").
-- V2 Sim sabitleri (tık 10 ms, ET=10, HT=1) değişmez; süre bütçesi aşılırsa yalnız HT=2 (H2 V5).
-- K7 **No-op girdisi VAR**: `becomeLeader` `Entry{Term, Index: last+1, Data: nil}` ekler. Gerekçe: §5.4.2 nedeniyle no-op yoksa iş yükü durunca önceki term girdileri hiç commit olmaz (canlılık testleri, H6 KV, H7 ReadIndex buna dayanır). Sonuç: `Propose` boş/nil komutu reddeder `(0,0,false)`; KV boş Data'yı atlar.
-- K8 **Kalp atışı = MsgApp** (birleştirildi): lider her HT'de her peer'e `MsgApp{Index: next-1, LogTerm, Entries: log[next..] (≤64), Commit}` yollar; follower her geçerli MsgApp'a `MsgAppResp` döner (K6 "yanıt yok" kalkar). Gerekçe: kayıp/kopya altında tek tekrar yolu, ayrı heartbeat→resp→resend mantığı yok. Bedel: mesaj ×2 (R2). `MsgHeartbeat` işleyicisi H2 testleri için kalır; lider artık üretmez.
-- K9 Hızlı geri sarma conflict term ipucuyla (plan s.6 "Hızlı geri sarma (conflict term ipucu)" — KAPSAM İÇİ): redde follower `RejectHint` (=çakışan term'in ilk indeksi; log kısaysa lastIndex+1) ve `LogTerm` (=prev'deki çakışan term; log kısaysa 0) döner. Lider: `LogTerm` kendi logunda varsa `next = o term'in son indeksi+1`, yoksa `next = RejectHint`; her durumda `max(match+1, …)` ve `≤ next-1`. Redde hemen yeniden gönder; başarıda sonraki tıkı bekle. Test: `TestFastBacktrackConflictTerm` (follower'da uzun eski-term soneki → tek turda atlama), `TestFastBacktrackShortLog`, `TestFastBacktrackNeverBelowMatch`.
-- K10 Tek log: `log []Entry` + `stabled, applied` indeksleri (`unstable/committed` kalkar). Ready: `Entries=log[stabled:]`, `Committed=log[applied:commit]`, HardState Commit dahil. Advance: girdi terimi hâlâ eşleşiyorsa `stabled` ilerler; kesme `stabled=min(stabled,i-1)`.
-- K11 Yeniden başlatma: `applied=0`, ilk Ready `Committed=1..Commit`'i yeniden oynatır (sim durum makinesi uçucu; H5 snapshot değiştirir). `TestRestoreDoesNotReemit` bilinçli güncellenir: Entries/HardState yok, Committed var.
-- K12 Ağ girdisi panic etmez (K5): bozuk MsgApp (ardışık olmayan indeks, term>m.Term) ve commit edilmiş girdiyi kesecek MsgApp yanıtsız yok sayılır; sim invariant'ı yakalar.
+## Varsayımlar (V) ve kararlar (K) — H2/H3 K1-K12 aynen geçerli
+- V1 Plan metni kullanıcı mesajından; bbolt `go.etcd.io/bbolt v1.5.0` (MIT) varlığı/Win desteği adım 4'te `go get` ile doğrulanır. V2 Sim sabitleri değişmez. V3 `cmd/raftd` H7'ye kadar boş; bolt deposunu bu hafta yalnız testler kullanır.
+- V4 İş yükü bölünmeyi bilmez (`sim/workload.go:17-45`): rastgele canlı düğüm, Lead'e bir kez yönlenir; azınlık liderine giden öneri commit olmaz, kesilir ve gecikme örneğine girmez (bilinçli).
+- K13 **Arayüz** `storage.Store` (yeni `storage/storage.go`, yalnız `raft/raftpb` içe aktarır): `Save(hs pb.HardState, ents []pb.Entry) error` (hs boşsa dokunma; ents[0].Index ≤ last+1 değilse hata; ents[0]'dan itibaren sonek silinip eklenir), `Load() (pb.HardState, []pb.Entry, error)`, `Close() error`. `raft/` değişmez (I/O'suz).
+- K14 **boltstore** (`storage/boltstore`): kovalar `meta`("hs"=24 bayt LE) ve `entries` (anahtar 8 bayt BE indeks, değer term(8)+Data); tek `db.Update` = atomik Save; kesme = cursor Seek(ents[0].Index) → Delete döngüsü. Load doğrular (indeks 1'den ardışık, anahtar=indeks, term azalmaz, Commit ≤ last, uzunluklar) → hata, asla panic. `Open(path)` `Timeout:1s`; fsync açık (NoSync yalnız sim-gölge testinde).
+- K15 **Yırtık yazma yok**: bbolt tx hep-ya-hiç → modelde Save atomik; kısmi önek modellenmez.
+- K16 **Ara-drain çökmesi** `Faults.MidDrainPermille`, kendi akışı `drainStream=0x6472616e`("dran"). `crash()` kurban ve kapalı süreyi faultRng'den AYNEN çeker (akış hizası); sonra (yalnız ‰>0 ise) drainRng ile "silahlı mı + nokta" çekilir: 0 Save öncesi, 1 Save sonrası/gönderim öncesi, 2 ilk k mesaj gönderildikten sonra (k drainRng). Silahlı düğüm kalıcı kısmı dolu ilk Ready'de o noktada ölür (Advance yok); 100 ms içinde ateşlenmezse normal öldürülür (`gen` denetimli olay). Silahlı = MaxDown'da kapalı sayılır; `faultsActive()` değilse silah iptal. ‰=0 → çekim yok → altın hash değişmez.
+- K17 **I10 PersistBeforeSend** (gönderim anında): `m.Term ≤ disk.Term`; oy verilen MsgVoteResp → `disk.Vote==m.To ∧ disk.Term==m.Term`; başarılı MsgAppResp → `m.Index ≤ disk last`; MsgApp girdileri diskte aynı term'le. I2/I3 bellek gözlemidir: revive'da taban diskten yeniden kurulur; diskte ayrıca term azalmaz/aynı term'de oy değişmez denetlenir.
+- K18 **İz mesaj kimliği**: `Event.ID` (`json:"id,omitempty"`, To'dan sonra), sayaç `msgN`; send/dup-send/deliver/drop aynı ID'yi taşır, kuyruk olayına `mid`. start notu `v=2`. Altın hash yalnız bu adımda değişir.
+- K19 **Hızlı iz kodlayıcı**: `json.Marshal` yerine elle `appendEvent` (encoding/json kuralları: HTML kaçışı `<>&`, U+2028/2029, geçersiz UTF-8→U+FFFD, omitempty). Bayt-özdeşlik: fuzz `json.Marshal`'a karşı + altın hash değişmeden. ID adımından ÖNCE.
+- K20 **Görüntüleyici** `viewer/index.html` tek dosya: vanilla JS + SVG, CDN/derleme yok, CSP meta `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'`; dosya seçici + sürükle-bırak (FileReader). Metin yalnız `textContent` (innerHTML yok). Renk/boyut tek `:root` CSS değişken bloğunda (repoda mevcut UI token'ı/bileşeni YOK). JS yürütme testi kapsam dışı; Go testleri yapı/veri sözleşmesini denetler.
 
-## Dosya / Satır Hedefleri (sıralı; her adım sonunda `go test ./raft ./sim` yeşil)
-1. - [x] `raft/log.go` (yeni: `term(i)`, `lastIndex`, `matchTerm`, `truncateAppend`); `raft/raft.go:13-15` alanlar (K10), `raft/raft.go:66-96` Ready/Advance; `raft/election.go:71-77` lastLog; `raft/raftpb/raftpb.go:70-75` `RejectHint`. Test: `TestLogTermBounds`, `TestReadyEntriesFromStabled`, `TestAdvanceAfterTruncateKeepsUnstable`, `TestRestoreReplaysCommitted` (`raft/node_test.go:197-205` yerine). Risk: K4 gen denetimi korunmalı.
-2. - [x] `raft/replication.go` (yeni): `becomeLeader` (`raft/election.go:62-68`) next/match `[]uint64` peer indeksli + no-op; `Propose` (`raft/raft.go:66`, Data kopyalanır). Test: `TestProposeNotLeader` (`raft/node_test.go:184-195` güncel), `TestProposeEmptyRejected`, `TestLeaderAppendsNoop`, `TestSingleNodeProposeCommits`, `TestProposeCopiesData`.
-3. - [x] `bcastAppend` `raft/election.go:125-140`'ın yerine (K8). Test: `TestLeaderHeartbeatsEveryHeartbeatTick` (`raft/node_test.go:528`, MsgApp bekler), `TestAppBatchCapped64`.
-4. - [x] `handleAppend`: `raft/raft.go:39-54` dağıtım + eski term MsgApp'a red (kendi Term'i). Test: `TestAppRejectsPrevMismatch`, `TestAppTruncatesConflict`, `TestAppStaleShorterNoTruncate`, `TestAppDuplicateIdempotent`, `TestAppNeverTruncatesCommitted`, `TestAppMalformedIgnored`, `TestFollowerCommitMinLeaderCommitLastNew`, `TestCandidateStepsDownOnSameTermApp`, `TestStaleAppGetsRejectResp`; `TestUnknownTypesIgnored` (`raft/node_test.go:624`) listesinden MsgApp çıkar.
-5. - [x] `handleAppendResp` + `maybeCommit` (match kopyası sıralanır, çoğunluk indeksi, `term(N)==Term` şartı). Test: `TestAppRespMatchMonotonicReordered`, `TestRejectBacktracksWithHint`, `TestStaleRejectIgnored`, `TestCommitRequiresCurrentTerm`, `TestCommitQuorumFourNodes`.
-6. - [x] `raft/harness_test.go` (yeni; `raft/node_test.go:646` `pump` map'li → sıralı id'li ağ, `cut/heal`, `crash/restart` sahte diskle). Test: `TestFigure8` (a→e iki dal: (d) idx2 term2 asla commit edilmez ve üzerine yazılır; (e) no-op çoğunlukta → 2-3 commit, S5 seçilemez), `TestMinorityLeaderProposeNeverCommits`, `TestLogsConvergeAfterHeal`.
-7. - [x] `sim/invariants.go:30-66` + `sim/disk.go:11-29` (girdi başına FNV-64a zincir hash'i): LogMatching, StateMachineSafety, LeaderCompleteness, CommitMonotonic, ApplyOrder, LeadConsistency. Kanca: `sim/sim.go:341-343` (apply), `sim/sim.go:326` Save sonrası, `sim/sim.go:390` observe. Test: her biri için `Test<Ad>Detects` (fakeNode/elle disk).
-8. - [x] İş yükü: `sim/config.go:39-48` `Workload{ProposeMeanMs, UntilMs}` + Validate (`sim/config.go:63-91`); `sim/sim.go:20-23` `workStream`, `handle` (`sim/sim.go:256-289`) `evPropose`; `sim/trace.go:14-27` `KindPropose`. Hedef: rastgele canlı düğüm, lider değilse `Status.Lead`'e bir kez yönlen; Data `p<sayaç>`. Default 50 ms, Chaos 20 ms. Test: `TestWorkloadDeterministic`, `TestWorkloadStreamIndependent`, `TestProposalsCommitNoFaults`, `TestConfigValidate` genişler.
-9. - [x] `sim/chaos_test.go`: `TestLogSafetyChaosSeeds`, `TestFigure8ChaosSeeds` (`Figure8Config`: crash 300 ms, down 50-500, part açık, iş yükü), `TestCommitAfterHeal`. `sim/sim_test.go:434` altın hash yenilenir (gerekçe PR'da). Bulunan tohumlar `sim/regress_test.go:7`.
-10. - [x] `.github/workflows/ci.yml:26-27` 500 tohum korunur (yeni testleri kapsar); PROJE.md K7-K12 + devir notu.
+## Dosya / Satır Hedefleri (sıralı; her adım sonunda `go test ./...` + `-seeds=200` yeşil, ayrı commit)
+1. - [ ] **H3 borçları**: `sim/chaos_test.go:193-208` tohum başına ≥1 commit + p99 ≤1000 ms; `sim/invariants.go:63-69` kayıtsız term atlaması yalnız test bayrağıyla (`allowUnrecordedLead`, elle mesaj enjekte eden testler açar; bulunmazsa kırmızı test listesiyle bulunur); `sim/sim_test.go:31-47,202-232` her satır `json.Valid` (ilk 20 tohum). Test: `TestLeadConsistencyUnrecordedDetects`. Risk: sahte LeadConsistency → bayrak kapsamı.
+2. - [ ] **İz hızlandırma** `sim/trace.go:66-80` (K19). Test: `FuzzAppendEventMatchesJSON`, `TestEventExactBytes` korunur, `sim/sim_test.go:461-472` hash DEĞİŞMEZ. Ölç: gate süresi önce/sonra (PROJE.md). Risk: kaçış farkı → fuzz tohum korpusuna `<`, ` `, `\xff`.
+3. - [ ] **Arayüz** `storage/storage.go` + `storage/storagetest` (dışa açık `Run(t, open func() Store)`: boş Load, Save/Load, hs boş korunur, sonek kesme, boşluk hatası, Close/yeniden aç). `sim/disk.go:13-37` → `Save(hs, ents)`, `Load`; çağrı `sim/sim.go:337`. Test: `sim/disk_conformance_test.go`. Altın hash değişmez.
+4. - [ ] **boltstore** (K14), `go.mod` bbolt v1.5.0. Test: storagetest.Run, `TestReopenAfterClose`, `TestTruncateConflictingSuffix`, `TestCorruptValueRejected`, `TestSaveAtomicOnError` (geçersiz Save → önceki durum aynen), `TestSimBoltShadow` (-short atlar: 3 tohum, 2 sn, NoSync; her revive'da bolt.Load == memDisk). Risk: Windows dosya kilidi (`t.TempDir` temizliği önce Close).
+5. - [ ] **I10 + I2/I3 disk tabanı** (K17): `sim/sim.go:359-362` send öncesi denetim, `sim/invariants.go:51-62,90-97` + `resetApply` yanına `resetMem(id, hs)`, `sim/sim.go:159-171`. Mutasyon: test bayrağı `sendBeforeSave` (drain sırasını çevirir) → `TestPersistBeforeSendDetects`; `TestRevivedTermBelowObservedNoFalsePositive`. `sim/sim_test.go:360-388` korunur.
+6. - [ ] **Ara-drain çökmesi** (K16): `sim/config.go:25-37` alan + Validate, `PersistCrashConfig` (Figure8 + ‰500) `sim/config.go:125-131` yanına; `sim/sim.go:326-391` drain/crash; `KindKill` Note `mid=save|send|sendk=N`; `cmd/raftsim/main.go:24,79-118` `mid` hatası (`all` içinde). Test: `TestMidDrainDeterministic`, `TestMidDrainOffNoDraws` (hash aynı), `TestMidDrainBeforeSaveNothingPersisted`, `TestMidDrainMaxDownRespected`, `TestPersistCrashSeeds` (runLogSafety). Bulunan tohum → `sim/regress_test.go`.
+7. - [ ] **İz ID** (K18): `sim/trace.go:33-45`, `sim/queue.go:18-25`, `sim/faults.go:25-39`, `sim/sim.go:301-323,359-362`. Test: `TestMessageIDsPairSendDeliver` (her ID tek send; ≤1 deliver/drop; dup yeni ID), fuzz güncel; altın hash yenilenir (gerekçe: format v=2).
+8. - [ ] **Görüntüleyici** `viewer/index.html` (`viewer/.gitkeep` silinir) + `viewer/testdata/leader-change.jsonl` (`raftsim -seed N -nodes 3 -duration 3s`, ≥1 lider değişimi, <1 MB). Özellik: düğüm şeritleri, rol/term bantları, kill/revive işaretleri, send→deliver okları (drop = X), önceki/sonraki olay, "sonraki lider değişimi", zaman sürgüsü/yakınlaştırma, mesaj türü filtresi (MsgApp varsayılan soluk), olay ayrıntı paneli. Test `viewer/viewer_test.go`: örnek iz yeniden üretilip bayt-eşit (`-update`), tüm satırlar geçerli, ≥1 lider değişimi; HTML'de `http`/`<script src`/`innerHTML` yok, CSP var.
+9. - [ ] CI: `go mod verify`; 500 tohum yeni testleri kapsar. PROJE.md K13-K20 + devir; README "Hafta 4" (gate süresi, PersistCrash sonucu).
 
 ## Uç Durumlar (girdi → beklenen)
-- prev > lastIndex → red, hint=lastIndex+1, LogTerm=0; prev term farklı → red, hint=o term'in ilk indeksi, LogTerm=o term (K9); lider next'i ≥match+1'e sarar. prev=0 → her zaman eşleşir.
-- Çelişen sonek → ilk farklı term'den kes + ekle; aynı term'li kısa/eski MsgApp → kesme YOK. Kesim ≤commit → yok say (K12).
-- Yinelenen/sıra bozuk MsgAppResp → `match=max`, `next=max(next,match+1)`; red yalnız `m.Index==next-1` ise işlenir.
-- Başarı yanıtı `Index = m.Index+len(Entries)` (follower lastIndex DEĞİL: doğrulanmamış kuyruk sayılmaz).
-- Follower commit = `min(m.Commit, m.Index+len(Entries))`, asla azalmaz. Lider eski term girdisini sayarak commit etmez (Şekil 8).
-- Lider değil / boş komut Propose → `(0,0,false)`, Ready boş. Azınlıktaki lider: Propose ok ama commit yok; yeni lider gelince kesilir.
-- Çökme/diriliş: memDisk entries+HardState korunur; Committed yeniden oynar (K11), ApplyOrder enkarnasyon başına sıfırlanır.
-- Taşma: indeks/term uint64; `m.Index+len` yalnız `m.Index≤lastIndex` sonrası hesaplanır. Data paylaşımı: Propose kopyalar, kimse mutasyon yapmaz.
+- Save(boş hs, girdi yok) → no-op; ents[0].Index > last+1 → hata, durum değişmez; ents[0].Index=1 → tüm log yerine.
+- Bozuk bolt değeri / eksik anahtar / Commit>last → Load hata (panic yok); kilitli dosya → 1 sn sonra hata.
+- Silahlı düğüm hiç kalıcı Ready üretmez → 100 ms'de normal kill; silah varken düğüm elle öldürülür → `gen` farkı, olay yok sayılır.
+- Nokta 2, k=len(Messages) → gönderim tam, apply/Advance yok; k=0 → nokta 1 ile eşdeğer.
+- Save öncesi ölen aday/seçmen: oyu kaybolur, mesajı gitmemiştir → aynı term'de başka oy meşru; I3 sahte ihlal üretmemeli.
+- ID: kayıp (loss) → send + drop aynı ID; partition/dead/bad_to drop → ID'li; dup → iki send iki ID.
+- Görüntüleyici: boş dosya, bozuk satır (atla + say), v≠2 (uyar), eşsiz deliver (oksuz nokta), 100k+ satır (pencere içi çizim).
 
 ## Bileşen Hiyerarşisi / Veri Akışı
-`evPropose` → `Propose` → `drain`: Ready{HardState(Commit), Entries} → `memDisk.Save` (+zincir hash, LogMatching) → Messages → Committed (`apply`, SMSafety/ApplyOrder) → Advance. Lider: Tick → `bcastAppend`; `MsgAppResp` → match/next → `maybeCommit`. Follower: `MsgApp` → `handleAppend` → `MsgAppResp`. RNG akışları: fault, net, part, loss, spike, raft, **work** — birbirinden bağımsız.
+`raft.Node.Ready` → sim `drain`: [silah noktası 0] → `memDisk.Save(hs, ents)` (storage.Store) → afterSave (I4,I6,I7, disk I2/I3) → [nokta 1] → her m: I10 → send(ID) → route [nokta 2: k sonra] → apply → Advance. Revive: `memDisk` → `raft.Config{HardState, Entries}`. `storage/boltstore` ← storagetest ← sim-gölge testi. İz JSONL → `viewer/index.html` (FileReader → parse → olay dizisi → SVG). RNG: fault, net, part, loss, spike, raft, work, **drain** bağımsız.
 
-## Invariant'lar (sim, her Step/Tick/drain)
-I1 ElectionSafety, I2 TermMonotonic, I3 VoteOnce (H2) · I4 LogMatching: (index, term) aynı → zincir hash aynı · I5 LeaderCompleteness: yeni lider T, `committedAt<T` her girdiyi aynı term'le içerir · I6 StateMachineSafety: indeks başına tek (term, Data hash) · I7 CommitMonotonic (diskteki Commit, enkarnasyonlar arası) · I8 ApplyOrder (art arda, bir kez) · I9 LeadConsistency (follower Lead = o term'in kayıtlı lideri).
+## Invariant'lar
+I1-I9 (H2/H3) + I2/I3 diskte de · **I10 PersistBeforeSend** (K17). Hafta sonu: `PersistCrash` 1000 tohum temiz; `sendBeforeSave` mutasyonu tek tohumda I10 ile yakalanır (I10 kapalıyken I1/I5/I6 yakalama oranı bilgi amaçlı ölçülür).
 
 ## Riskler / Kapsam dışı
-R1 Altın hash ve H2 heartbeat testleri değişir (bilinçli, test silinmez). R2 MsgApp+resp trafiği ×2 → `-seeds=200` <60 sn tehlikede; ölç, aşarsa HT=2. R3 I5 için `committedAt` liderin Commit'i ilk aştığı term'dir; yanlış tanım sahte ihlal üretir. R4 Map/float yok; match sıralaması kopya üstünde.
-Kapsam dışı: snapshot/sıkıştırma (H5), bbolt ve yazma kaybı (H4), inflight akış kontrolü, CheckQuorum/Pre-Vote/ReadIndex, üyelik, KV (H6).
+R1 Gate süresi (~60 sn) PersistCrash testiyle artar → adım 2 önce; aşarsa PersistCrash gate'te `-seeds/2`. R2 Elle kodlayıcı kaçış farkı → fuzz + altın hash. R3 I2/I3 tabanını diskten kurmak gerçek hatayı gizleyebilir → disk tarafı denetimleri şart. R4 Silahlı çökme MaxDown'u aşabilir → silahlı = kapalı. R5 bbolt mmap/kilit Windows'ta test temizliğini bozabilir.
+Kapsam dışı: yırtık/yarım yazma modeli (K15), fsync kaybı, disk dolu, bolt'un sim'de varsayılan kullanımı, raftd (H7), snapshot (H5), JS birim testi.
 
-## Tehdit Modeli (STRIDE — Step'e girdili MsgApp)
-S kimlik yok (Bizans kapsam dışı). T bozuk/ardışık olmayan Entries yok sayılır. R iz: propose/apply olayları. I ize Data yazılmaz (yalnız indeks/term). D toplu ≤64 girdi, panic yok (K12). E değişmez.
+## Tehdit Modeli (STRIDE — dosya girdisi: bolt dosyası, kullanıcı JSONL'i)
+S yerel dosya, kimlik yok. T bozuk bolt/JSONL → doğrulanır, hata/atla, panic yok. R iz olayları + kill notu. I görüntüleyici ağa çıkmaz (CSP `default-src 'none'`), ize Data yazılmaz. D Load uzunluk sınırları; görüntüleyici çok büyük dosyada uyarır. E Note/Msg yalnız `textContent` → XSS yok.
 
 ## Kabul Kriterleri / Bitti tanımı
-- [ ] Tüm testler yeşil: `go test ./...`, `go test -race ./...` (WSL2/CI); `-seeds=200` <60 sn.
-- [ ] `go test ./sim -run 'LogSafety|Figure8' -seeds=1000` → 0 ihlal; `TestFigure8` yeşil; commit gecikmesi p50/p99 README "Hafta 3".
-- [ ] Determinizm: aynı tohum iki koşu aynı hash; yeni altın hash gerekçeli; `raft/imports_test.go` yeşil.
-- [ ] CI yeşil → PR birleşti → `main`'de etiket `v0.2-kayit`; PROJE.md güncel.
+- [ ] `go test ./...`, `-race` (WSL2/CI), `go vet`, gofmt yeşil; `-seeds=200` gate süresi ölçülü (<60 sn hedef).
+- [ ] `go test ./sim -run 'PersistCrash|LogSafety|Figure8' -seeds=1000` → 0 ihlal; `TestPersistBeforeSendDetects` yeşil.
+- [ ] storagetest hem memDisk hem boltstore'da yeşil; yeniden-açma ve kesme testleri yeşil.
+- [ ] Altın hash: adım 2-6 değişmez, adım 7'de gerekçeli yenilenir; `raft/imports_test.go` yeşil.
+- [ ] `viewer/index.html` örnek izi açar, lider değişimi adım adım izlenir; 30 sn kayıt (kullanıcı). PROJE.md güncel; PR → main.
