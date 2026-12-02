@@ -371,7 +371,7 @@ func (s *Sim) drain(id uint64) error {
 			return nil
 		}
 		prevCommit := s.disks[id-1].hs.Commit
-		if err := s.disks[id-1].Save(r.HardState, r.Entries); err != nil {
+		if err := s.disks[id-1].Save(r.HardState, nil, r.Entries); err != nil {
 			return err
 		}
 		if err := s.shadowSave(id, r); err != nil {

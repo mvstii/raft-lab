@@ -19,7 +19,10 @@ type memDisk struct {
 
 // Save storage.Store: HardState boş değilse üzerine yazılır; girdiler indeksle
 // sondan kesilip eklenir (çakışan sonek silinir). Boşlukta hata, durum değişmez.
-func (d *memDisk) Save(hs pb.HardState, ents []pb.Entry) error {
+func (d *memDisk) Save(hs pb.HardState, snap *pb.Snapshot, ents []pb.Entry) error {
+	if snap != nil {
+		return errors.New("sim: disk: snapshot not supported yet")
+	}
 	if len(ents) > 0 && (ents[0].Index == 0 || ents[0].Index > uint64(len(d.entries))+1) {
 		return errors.New("sim: disk: entry index gap")
 	}
@@ -67,8 +70,8 @@ func (d *memDisk) apply(rhs pb.HardState, ents []pb.Entry) {
 }
 
 // Load kalıcı durumu döndürür (girdi dilimi kopyadır).
-func (d *memDisk) Load() (pb.HardState, []pb.Entry, error) {
-	return d.hs, append([]pb.Entry(nil), d.entries...), nil
+func (d *memDisk) Load() (storage.State, error) {
+	return storage.State{HardState: d.hs, Entries: append([]pb.Entry(nil), d.entries...)}, nil
 }
 
 // Close no-op'tur (bellek diski düğüm ölünce de korunur).

@@ -12,7 +12,7 @@ func (s *Sim) shadowSave(id uint64, r raft.Ready) error {
 	if s.shadow == nil {
 		return nil
 	}
-	return s.shadow[id-1].Save(r.HardState, r.Entries)
+	return s.shadow[id-1].Save(r.HardState, nil, r.Entries)
 }
 
 // shadowCheck revive'da gölge deponun Load'unun memDisk ile aynı olduğunu denetler.
@@ -21,10 +21,11 @@ func (s *Sim) shadowCheck(id uint64) error {
 		return nil
 	}
 	s.shadowN++
-	hs, ents, err := s.shadow[id-1].Load()
+	st, err := s.shadow[id-1].Load()
 	if err != nil {
 		return err
 	}
+	hs, ents := st.HardState, st.Entries
 	d := &s.disks[id-1]
 	if hs != d.hs || len(ents) != len(d.entries) {
 		return errors.New("sim: shadow store diverged from memDisk")

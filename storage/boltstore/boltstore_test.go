@@ -39,7 +39,7 @@ func TestReopenAfterClose(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "raft.db")
 	s := openAt(t, path)
 	hs := pb.HardState{Term: 3, Vote: 2, Commit: 2}
-	if err := s.Save(hs, ents(1, 3, "a", "b")); err != nil {
+	if err := s.Save(hs, nil, ents(1, 3, "a", "b")); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -47,7 +47,8 @@ func TestReopenAfterClose(t *testing.T) {
 	}
 	s = openAt(t, path)
 	defer s.Close()
-	gh, ge, err := s.Load()
+	st, err := s.Load()
+	gh, ge := st.HardState, st.Entries
 	if err != nil || gh != hs || len(ge) != 2 || string(ge[1].Data) != "b" {
 		t.Fatalf("Load = %+v %+v %v", gh, ge, err)
 	}
@@ -56,13 +57,14 @@ func TestReopenAfterClose(t *testing.T) {
 func TestTruncateConflictingSuffix(t *testing.T) {
 	s := openAt(t, filepath.Join(t.TempDir(), "raft.db"))
 	defer s.Close()
-	if err := s.Save(pb.HardState{Term: 1}, ents(1, 1, "a", "b", "c", "d", "e")); err != nil {
+	if err := s.Save(pb.HardState{Term: 1}, nil, ents(1, 1, "a", "b", "c", "d", "e")); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Save(pb.HardState{Term: 2}, ents(3, 2, "X")); err != nil {
+	if err := s.Save(pb.HardState{Term: 2}, nil, ents(3, 2, "X")); err != nil {
 		t.Fatal(err)
 	}
-	_, ge, err := s.Load()
+	st, err := s.Load()
+	ge := st.Entries
 	if err != nil || len(ge) != 3 || ge[2].Term != 2 || string(ge[2].Data) != "X" {
 		t.Fatalf("Load = %+v %v", ge, err)
 	}
@@ -90,13 +92,13 @@ func TestCorruptValueRejected(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := openAt(t, filepath.Join(t.TempDir(), "raft.db"))
 			defer s.Close()
-			if err := s.Save(pb.HardState{Term: 5}, ents(1, 5, "a")); err != nil {
+			if err := s.Save(pb.HardState{Term: 5}, nil, ents(1, 5, "a")); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.db.Update(corrupt); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := s.Load(); err == nil {
+			if _, err := s.Load(); err == nil {
 				t.Fatal("corrupt data accepted")
 			}
 		})
@@ -117,18 +119,19 @@ func TestSaveAtomicOnError(t *testing.T) {
 	s := openAt(t, filepath.Join(t.TempDir(), "raft.db"))
 	defer s.Close()
 	hs := pb.HardState{Term: 1, Vote: 1}
-	if err := s.Save(hs, ents(1, 1, "a", "b")); err != nil {
+	if err := s.Save(hs, nil, ents(1, 1, "a", "b")); err != nil {
 		t.Fatal(err)
 	}
 	// Geçerli ilk girdi + boşluklu ikinci: hs değişmemeli, sonek silinmemeli.
 	bad := []pb.Entry{{Term: 2, Index: 2, Data: []byte("Z")}, {Term: 2, Index: 5}}
-	if err := s.Save(pb.HardState{Term: 9}, bad); err == nil {
+	if err := s.Save(pb.HardState{Term: 9}, nil, bad); err == nil {
 		t.Fatal("bad save accepted")
 	}
-	if err := s.Save(pb.HardState{Term: 9}, ents(4, 2, "g")); err == nil {
+	if err := s.Save(pb.HardState{Term: 9}, nil, ents(4, 2, "g")); err == nil {
 		t.Fatal("gap save accepted")
 	}
-	gh, ge, err := s.Load()
+	st, err := s.Load()
+	gh, ge := st.HardState, st.Entries
 	if err != nil || gh != hs || len(ge) != 2 || ge[1].Term != 1 || string(ge[1].Data) != "b" {
 		t.Fatalf("state changed: %+v %+v %v", gh, ge, err)
 	}

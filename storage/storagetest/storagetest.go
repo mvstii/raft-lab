@@ -17,9 +17,9 @@ func Run(t *testing.T, newStore func(t *testing.T) (open func() storage.Store)) 
 	t.Run("EmptyLoad", func(t *testing.T) {
 		s := newStore(t)()
 		defer s.Close()
-		hs, ents, err := s.Load()
-		if err != nil || !pb.IsEmptyHardState(hs) || len(ents) != 0 {
-			t.Fatalf("Load = %+v %v %v", hs, ents, err)
+		st, err := s.Load()
+		if err != nil || !pb.IsEmptyHardState(st.HardState) || len(st.Entries) != 0 || st.Snapshot.Metadata != (pb.SnapshotMetadata{}) {
+			t.Fatalf("Load = %+v %v", st, err)
 		}
 	})
 	t.Run("SaveLoad", func(t *testing.T) {
@@ -28,7 +28,8 @@ func Run(t *testing.T, newStore func(t *testing.T) (open func() storage.Store)) 
 		hs := pb.HardState{Term: 2, Vote: 1, Commit: 1}
 		mustSave(t, s, hs, mk(1, 1, "a", "b"))
 		mustSave(t, s, pb.HardState{}, mk(3, 2, "c"))
-		gh, ge, err := s.Load()
+		st, err := s.Load()
+		gh, ge := st.HardState, st.Entries
 		if err != nil || gh != hs {
 			t.Fatalf("Load hs = %+v %v", gh, err)
 		}
@@ -41,7 +42,8 @@ func Run(t *testing.T, newStore func(t *testing.T) (open func() storage.Store)) 
 		mustSave(t, s, hs, nil)
 		mustSave(t, s, pb.HardState{}, mk(1, 3, "x"))
 		mustSave(t, s, pb.HardState{}, nil)
-		gh, _, err := s.Load()
+		st, err := s.Load()
+		gh := st.HardState
 		if err != nil || gh != hs {
 			t.Fatalf("hs = %+v %v, want %+v", gh, err, hs)
 		}
@@ -51,13 +53,15 @@ func Run(t *testing.T, newStore func(t *testing.T) (open func() storage.Store)) 
 		defer s.Close()
 		mustSave(t, s, pb.HardState{Term: 2}, mk(1, 1, "a", "b", "c", "d"))
 		mustSave(t, s, pb.HardState{}, mk(3, 2, "C"))
-		_, ge, err := s.Load()
+		st, err := s.Load()
+		ge := st.Entries
 		if err != nil {
 			t.Fatal(err)
 		}
 		wantEnts(t, ge, []pb.Entry{{Term: 1, Index: 1, Data: []byte("a")}, {Term: 1, Index: 2, Data: []byte("b")}, {Term: 2, Index: 3, Data: []byte("C")}})
 		mustSave(t, s, pb.HardState{Term: 5}, mk(1, 5, "z")) // tüm log yerine
-		_, ge, err = s.Load()
+		st, err = s.Load()
+		ge = st.Entries
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -67,13 +71,14 @@ func Run(t *testing.T, newStore func(t *testing.T) (open func() storage.Store)) 
 		s := newStore(t)()
 		defer s.Close()
 		mustSave(t, s, pb.HardState{Term: 1}, mk(1, 1, "a"))
-		if err := s.Save(pb.HardState{Term: 9}, mk(3, 1, "x")); err == nil {
+		if err := s.Save(pb.HardState{Term: 9}, nil, mk(3, 1, "x")); err == nil {
 			t.Fatal("gap accepted")
 		}
-		if err := s.Save(pb.HardState{}, []pb.Entry{{Term: 1, Index: 0}}); err == nil {
+		if err := s.Save(pb.HardState{}, nil, []pb.Entry{{Term: 1, Index: 0}}); err == nil {
 			t.Fatal("index 0 accepted")
 		}
-		gh, ge, err := s.Load()
+		st, err := s.Load()
+		gh, ge := st.HardState, st.Entries
 		if err != nil || gh.Term != 1 {
 			t.Fatalf("state changed: %+v %v", gh, err)
 		}
@@ -94,11 +99,12 @@ func Run(t *testing.T, newStore func(t *testing.T) (open func() storage.Store)) 
 			"term<last entry (hs only)":  {pb.HardState{Term: 1}, nil},
 		}
 		for name, c := range bad {
-			if err := s.Save(c.hs, c.ents); err == nil {
+			if err := s.Save(c.hs, nil, c.ents); err == nil {
 				t.Fatalf("%s: accepted", name)
 			}
 		}
-		gh, ge, err := s.Load()
+		st, err := s.Load()
+		gh, ge := st.HardState, st.Entries
 		if err != nil || gh != (pb.HardState{Term: 2, Vote: 1, Commit: 1}) {
 			t.Fatalf("state changed: %+v %v", gh, err)
 		}
@@ -107,12 +113,12 @@ func Run(t *testing.T, newStore func(t *testing.T) (open func() storage.Store)) 
 	t.Run("NoopSave", func(t *testing.T) {
 		s := newStore(t)()
 		defer s.Close()
-		if err := s.Save(pb.HardState{}, nil); err != nil {
+		if err := s.Save(pb.HardState{}, nil, nil); err != nil {
 			t.Fatal(err)
 		}
-		hs, ge, err := s.Load()
-		if err != nil || !pb.IsEmptyHardState(hs) || len(ge) != 0 {
-			t.Fatalf("Load = %+v %v %v", hs, ge, err)
+		st, err := s.Load()
+		if err != nil || !pb.IsEmptyHardState(st.HardState) || len(st.Entries) != 0 {
+			t.Fatalf("Load = %+v %v", st, err)
 		}
 	})
 	t.Run("CloseReopen", func(t *testing.T) {
@@ -125,7 +131,8 @@ func Run(t *testing.T, newStore func(t *testing.T) (open func() storage.Store)) 
 		}
 		s = open()
 		defer s.Close()
-		gh, ge, err := s.Load()
+		st, err := s.Load()
+		gh, ge := st.HardState, st.Entries
 		if err != nil || gh != hs {
 			t.Fatalf("reopen hs = %+v %v", gh, err)
 		}
@@ -143,7 +150,7 @@ func mk(from, term uint64, data ...string) []pb.Entry {
 
 func mustSave(t *testing.T, s storage.Store, hs pb.HardState, e []pb.Entry) {
 	t.Helper()
-	if err := s.Save(hs, e); err != nil {
+	if err := s.Save(hs, nil, e); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 }

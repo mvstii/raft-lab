@@ -73,7 +73,10 @@ func idxKey(i uint64) []byte {
 }
 
 // Save tek işlemde yazar; hata durumunda önceki durum aynen kalır.
-func (s *Store) Save(hs pb.HardState, ents []pb.Entry) error {
+func (s *Store) Save(hs pb.HardState, snap *pb.Snapshot, ents []pb.Entry) error {
+	if snap != nil {
+		return errors.New("boltstore: snapshot not supported yet")
+	}
 	if pb.IsEmptyHardState(hs) && len(ents) == 0 {
 		return nil
 	}
@@ -147,7 +150,7 @@ func (s *Store) Save(hs pb.HardState, ents []pb.Entry) error {
 
 // Load durumu okur ve doğrular: indeksler 1'den ardışık, anahtar=indeks, term
 // azalmaz, Commit <= son indeks, uzunluklar sağlam. Aksi halde hata (panic yok).
-func (s *Store) Load() (pb.HardState, []pb.Entry, error) {
+func (s *Store) Load() (storage.State, error) {
 	var hs pb.HardState
 	var ents []pb.Entry
 	err := s.db.View(func(tx *bolt.Tx) error {
@@ -184,13 +187,13 @@ func (s *Store) Load() (pb.HardState, []pb.Entry, error) {
 		})
 	})
 	if err != nil {
-		return pb.HardState{}, nil, err
+		return storage.State{}, err
 	}
 	if hs.Commit > uint64(len(ents)) {
-		return pb.HardState{}, nil, fmt.Errorf("boltstore: commit %d beyond last index %d", hs.Commit, len(ents))
+		return storage.State{}, fmt.Errorf("boltstore: commit %d beyond last index %d", hs.Commit, len(ents))
 	}
 	if n := len(ents); n > 0 && hs.Term < ents[n-1].Term {
-		return pb.HardState{}, nil, fmt.Errorf("boltstore: hardstate term %d below last entry term %d", hs.Term, ents[n-1].Term)
+		return storage.State{}, fmt.Errorf("boltstore: hardstate term %d below last entry term %d", hs.Term, ents[n-1].Term)
 	}
-	return hs, ents, nil
+	return storage.State{HardState: hs, Entries: ents}, nil
 }
