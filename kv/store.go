@@ -49,11 +49,15 @@ type Store struct {
 	size     int       // artımlı Size()
 	digest   uint64
 	maxState int
+	bugs     Bugs
 }
 
 // New boş bir Store döner.
-func New() *Store {
-	return &Store{size: headerSize, maxState: MaxStateBytes}
+func New() *Store { return NewWithBugs(0) }
+
+// NewWithBugs bug bayraklı Store döner (yalnız hunt/test; sıfır = doğru, RNG çekmez).
+func NewWithBugs(b Bugs) *Store {
+	return &Store{size: headerSize, maxState: MaxStateBytes, bugs: b}
 }
 
 // Size Marshal çıktısının bayt uzunluğudur (artımlı izlenir).
@@ -109,7 +113,7 @@ func (s *Store) apply(raw []byte) Result {
 		return Result{Err: ErrBadCommand}
 	}
 	si, haveSess := s.findSession(c.Client)
-	if haveSess {
+	if haveSess && s.bugs&BugNoDedup == 0 {
 		last := s.sessions[si]
 		if c.Seq == last.seq {
 			return Result{Value: slices.Clone(last.result), Dup: true}
