@@ -27,6 +27,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	hunt := fs.Int("hunt", 0, "hata avı: bayrak başına denenecek tohum sayısı (1..N; 0: kapalı)")
 	bug := fs.String("bug", "all", "hata avı bayrağı: all | "+bugList())
 	safetyOnly := fs.Bool("safety-only", false, "hata avında yalnız-güvenlik sütunu (tüm-invariant avı atlanır)")
+	kvMode := fs.Bool("kv", false, "KVChaos tek koşu (KV istemcileri + doğrusallık denetimi); -faults ile birlikte kullanılamaz")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -41,16 +42,29 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "raftsim: -duration pozitif ve ms katı olmalı")
 		return 2
 	}
-	sel, err := parseFaults(*faults)
-	if err != nil {
-		fmt.Fprintln(stderr, "raftsim:", err)
-		return 2
-	}
-	cfg := faultConfig(*seed, sel)
-	cfg.Nodes = *nodes
-	cfg.Faults.MaxDown = (*nodes - 1) / 2
-	if !sel["kill"] {
-		cfg.Faults.MaxDown = 0
+	var cfg sim.Config
+	if *kvMode {
+		faultsSet := false
+		fs.Visit(func(f *flag.Flag) { faultsSet = faultsSet || f.Name == "faults" })
+		if faultsSet {
+			fmt.Fprintln(stderr, "raftsim: -kv ile -faults birlikte kullanılamaz (KVChaos hata kümesi sabit)")
+			return 2
+		}
+		cfg = sim.KVChaosConfig(*seed)
+		cfg.Nodes = *nodes
+		cfg.Faults.MaxDown = (*nodes - 1) / 2
+	} else {
+		sel, err := parseFaults(*faults)
+		if err != nil {
+			fmt.Fprintln(stderr, "raftsim:", err)
+			return 2
+		}
+		cfg = faultConfig(*seed, sel)
+		cfg.Nodes = *nodes
+		cfg.Faults.MaxDown = (*nodes - 1) / 2
+		if !sel["kill"] {
+			cfg.Faults.MaxDown = 0
+		}
 	}
 	cfg.DurationMs = duration.Milliseconds()
 	if err := cfg.Validate(); err != nil {
