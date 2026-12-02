@@ -23,6 +23,7 @@ type node struct {
 	state                             StateType
 	lead                              uint64
 	rand                              Rand
+	bugs                              Bugs     // K30
 	votes                             []int8   // peer indeksli: 0 yok, 1 kabul, -1 red
 	next, match                       []uint64 // lider: peer indeksli ilerleme (K8)
 }
@@ -79,8 +80,12 @@ func (n *node) Tick() {
 // Ready yan etkisizdir: Advance'e kadar aynı içeriği (artı yeni gelenleri) verir.
 func (n *node) Ready() Ready {
 	r := Ready{gen: n.advGen}
-	if n.hs != n.prevHS {
-		r.HardState = n.hs
+	hs := n.hs
+	if n.bugs.Has(BugVoteNotPersisted) {
+		hs.Vote = 0 // K30: yayılan HardState oyu içermez; bellek tutar
+	}
+	if hs != n.prevHS {
+		r.HardState = hs
 	}
 	if n.snap != n.prevSnap {
 		r.Snapshot = &Snapshot{Metadata: n.snap, Data: append([]byte(nil), n.snapData...)}

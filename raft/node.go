@@ -60,6 +60,7 @@ type Config struct {
 	HardState                   HardState
 	Entries                     []Entry   // Snapshot.Index+1'den ardışık
 	Snapshot                    *Snapshot // nil veya sıfır üst veri: anlık görüntü yok (K28)
+	Bugs                        Bugs      // hata bayrakları (K30); 0 = doğru Raft
 	Rand                        Rand      // seçim zaman aşımı rastgeleliği; nil olamaz
 }
 
@@ -140,6 +141,7 @@ func NewNode(c Config) (Node, error) {
 		prevHS:        c.HardState,
 		advGen:        1,
 		rand:          c.Rand,
+		bugs:          c.Bugs,
 		electionTick:  c.ElectionTick,
 		heartbeatTick: c.HeartbeatTick,
 	}

@@ -196,6 +196,7 @@ func (s *Sim) newIncarnation(id uint64) (raft.Node, error) {
 		HardState:     d.hs,
 		Snapshot:      snap,
 		Entries:       d.entries,
+		Bugs:          raft.Bugs(s.cfg.Bugs),
 		Rand:          rand.New(rand.NewPCG(s.cfg.Seed, raftStream+id<<32+s.gen[id-1])),
 	})
 }

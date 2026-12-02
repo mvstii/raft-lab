@@ -69,6 +69,7 @@ func (n *node) lastLog() (term, index uint64) {
 func (n *node) handleVote(m pb.Message) {
 	lt, li := n.lastLog()
 	upToDate := m.LogTerm > lt || (m.LogTerm == lt && m.Index >= li)
+	upToDate = upToDate || n.bugs.Has(BugVoteNoUpToDate)
 	grant := (n.hs.Vote == 0 || n.hs.Vote == m.From) && upToDate
 	if grant {
 		n.hs.Vote = m.From

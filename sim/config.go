@@ -62,7 +62,7 @@ type Config struct {
 	Workload   Workload
 	// Snapshot sürücü tetikli log kırpma (K21); Every=0 → kapalı (altın hash aynı).
 	Snapshot SnapConfig
-	// Bugs raft.Bugs bit maskesi (K30); 0 → doğru Raft. Çekirdeğe iletim adım 11'de.
+	// Bugs raft.Bugs bit maskesi (K30); 0 → doğru Raft. newIncarnation raft.Config.Bugs'a iletir.
 	Bugs uint64
 	// SafetyOnly yalnız hunt: I2/I3/I8/I10/I12/CommitMonotonic kapalı (K30).
 	SafetyOnly bool

@@ -53,7 +53,7 @@ func (n *node) handleSnapshot(m pb.Message) {
 	}
 	resp := pb.Message{Type: pb.MsgAppResp, From: n.id, To: m.From, Term: n.hs.Term}
 	meta := m.Snapshot.Metadata
-	if meta.Index <= n.hs.Commit {
+	if meta.Index <= n.hs.Commit && !n.bugs.Has(BugStaleSnapshot) {
 		resp.Index = n.hs.Commit
 		n.msgs = append(n.msgs, resp)
 		return
@@ -68,6 +68,12 @@ func (n *node) handleSnapshot(m pb.Message) {
 	n.snap = meta
 	n.snapData = append([]byte(nil), m.Snapshot.Data...)
 	n.hs.Commit = meta.Index
+	// K30 stale-snapshot: geri giden kurulumda applied/stabled snapshot'ın önüne geçmesin (panic yerine veri bozulması).
+	n.applied = min(n.applied, meta.Index)
+	n.stabled = min(n.stabled, n.lastIndex())
 	resp.Index = meta.Index
+	if n.bugs.Has(BugSnapIndexShift) {
+		resp.Index++
+	}
 	n.msgs = append(n.msgs, resp)
 }

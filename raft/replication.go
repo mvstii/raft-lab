@@ -50,7 +50,7 @@ func (n *node) maybeCommit() bool {
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
 	q := len(n.peers)/2 + 1
 	mci := sorted[len(sorted)-q]
-	if mci > n.hs.Commit && n.term(mci) == n.hs.Term {
+	if mci > n.hs.Commit && (n.term(mci) == n.hs.Term || n.bugs.Has(BugCommitOldTerm)) {
 		n.hs.Commit = mci
 		return true
 	}
