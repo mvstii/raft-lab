@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mvstii/raft-lab/kv"
 	"github.com/mvstii/raft-lab/raft"
 	pb "github.com/mvstii/raft-lab/raft/raftpb"
 )
@@ -397,6 +398,34 @@ func TestReadyOrderPersistBeforeSend(t *testing.T) {
 	}
 }
 
+func validKV() KVConfig {
+	return KVConfig{Clients: 5, Keys: 4, OpMeanMs: 20, TimeoutMs: 400, RetryMs: 50, GetPermille: 300, AppendPermille: 300}
+}
+
+func TestKVChaosConfig(t *testing.T) {
+	c := KVChaosConfig(1)
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if c.KV.Clients == 0 || c.Workload.ProposeMeanMs != 0 || c.Snapshot.Every != 32 {
+		t.Fatalf("KVChaos = %+v", c)
+	}
+	s, err := New(c, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.kvOn() || s.kvRng == nil {
+		t.Fatal("kvOn false / kvRng yok")
+	}
+	s2, _ := New(SnapChaosConfig(1), nil)
+	if s2.kvRng != nil {
+		t.Fatal("KV kapalı: kvRng oluşmamalı")
+	}
+	if s2.kvOn() {
+		t.Fatal("KV kapalı config kvOn")
+	}
+}
+
 func TestConfigValidate(t *testing.T) {
 	cases := []struct {
 		name string
@@ -436,6 +465,32 @@ func TestConfigValidate(t *testing.T) {
 		{"until > duration", func(c *Config) { c.Faults.UntilMs = c.DurationMs + 1 }, false},
 		{"until == duration", func(c *Config) { c.Faults.UntilMs = c.DurationMs }, true},
 		{"single node", func(c *Config) { c.Nodes = 1; c.Faults.MaxDown = 0 }, true},
+		{"kv off default", func(c *Config) { c.KV = KVConfig{} }, true},
+		{"kv on, workload on", func(c *Config) { c.KV = validKV() }, false},
+		{"kv on, workload off", func(c *Config) { c.KV = validKV(); c.Workload = Workload{} }, true},
+		{"kv clients negative", func(c *Config) { c.KV = KVConfig{Clients: -1} }, false},
+		{"kv clients 17", func(c *Config) { c.KV = validKV(); c.KV.Clients = 17; c.Workload = Workload{} }, false},
+		{"kv keys 0", func(c *Config) { c.KV = validKV(); c.KV.Keys = 0; c.Workload = Workload{} }, false},
+		{"kv keys 65", func(c *Config) { c.KV = validKV(); c.KV.Keys = 65; c.Workload = Workload{} }, false},
+		{"kv opmean 0", func(c *Config) { c.KV = validKV(); c.KV.OpMeanMs = 0; c.Workload = Workload{} }, false},
+		{"kv timeout 0", func(c *Config) { c.KV = validKV(); c.KV.TimeoutMs = 0; c.Workload = Workload{} }, false},
+		{"kv retry 0", func(c *Config) { c.KV = validKV(); c.KV.RetryMs = 0; c.Workload = Workload{} }, false},
+		{"kv get permille 1001", func(c *Config) { c.KV = validKV(); c.KV.GetPermille = 1001; c.Workload = Workload{} }, false},
+		{"kv append permille negative", func(c *Config) { c.KV = validKV(); c.KV.AppendPermille = -1; c.Workload = Workload{} }, false},
+		{"kv get+append > 1000", func(c *Config) {
+			c.KV = validKV()
+			c.KV.GetPermille = 600
+			c.KV.AppendPermille = 401
+			c.Workload = Workload{}
+		}, false},
+		{"kv get+append == 1000", func(c *Config) {
+			c.KV = validKV()
+			c.KV.GetPermille = 600
+			c.KV.AppendPermille = 400
+			c.Workload = Workload{}
+		}, true},
+		{"kv bugs without kv", func(c *Config) { c.KVBugs = kv.BugNoDedup }, false},
+		{"kv bugs with kv", func(c *Config) { c.KV = validKV(); c.Workload = Workload{}; c.KVBugs = kv.BugNoDedup }, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

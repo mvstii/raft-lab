@@ -32,8 +32,8 @@ func (m *smState) install(snap *pb.Snapshot, kvOn bool) ([]byte, error) {
 	return payload, nil
 }
 
-// kvOn KV durum makinesi açık mı (K35). Config.KV adım 7'de gelir; o zamana dek kapalı.
-func (s *Sim) kvOn() bool { return false }
+// kvOn KV durum makinesi açık mı (K35/K37): Config.KV.Clients > 0.
+func (s *Sim) kvOn() bool { return s.cfg.KV.Clients > 0 }
 
 // maybeCompact Every doluysa düğümü applied'a kadar kırpar (K21). Hata yutulmaz
 // (ErrCompacted/ErrUnavailable yarış durumları hariç).

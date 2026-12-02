@@ -24,6 +24,7 @@ const (
 	raftStream    = 0x72616674   // "raft"
 	workStream    = 0x776f726b   // "work"
 	drainStream   = 0x6472616e   // "dran"
+	kvStream      = 0x6b7673     // "kvs" (K37)
 )
 
 // Result bir koşunun özeti. Events iz satırı sayısıdır.
@@ -62,6 +63,7 @@ type Sim struct {
 	spikeRng *rand.Rand
 	workRng  *rand.Rand
 	drainRng *rand.Rand
+	kvRng    *rand.Rand // K37: yalnız KV açıkken oluşur (kapalıyken hiç çekilmez)
 	armed    []armState // K16: silahlı (ara-drain çökecek) düğümler
 	propN    uint64     // öneri deneme sayacı (Data = p<propN>)
 	part     []bool     // aktif bölünmede azınlık tarafı (indeks id-1); nil → yok
@@ -111,6 +113,9 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 		leaderMs: -1,
 	}
 	s.inv.safetyOnly = cfg.SafetyOnly
+	if cfg.KV.Clients > 0 {
+		s.kvRng = newStream(cfg.Seed, kvStream)
+	}
 	for id := uint64(1); id <= uint64(cfg.Nodes); id++ {
 		s.peers = append(s.peers, id)
 	}
