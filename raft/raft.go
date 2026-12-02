@@ -40,7 +40,7 @@ func (n *node) Step(m pb.Message) error {
 	if m.Term > n.hs.Term {
 		n.becomeFollower(m.Term, 0) // §5.1
 	} else if m.Term < n.hs.Term {
-		if m.Type == pb.MsgApp {
+		if m.Type == pb.MsgApp || m.Type == pb.MsgSnap {
 			n.msgs = append(n.msgs, pb.Message{Type: pb.MsgAppResp, From: n.id, To: m.From, Term: n.hs.Term, Reject: true})
 		}
 		if m.Type == pb.MsgHeartbeat {
@@ -58,6 +58,8 @@ func (n *node) Step(m pb.Message) error {
 		n.handleHeartbeat(m)
 	case pb.MsgApp:
 		n.handleAppend(m)
+	case pb.MsgSnap:
+		n.handleSnapshot(m)
 	case pb.MsgAppResp:
 		n.handleAppendResp(m)
 	case pb.MsgVoteResp:

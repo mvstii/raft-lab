@@ -72,7 +72,8 @@ type Message struct {
 	From, To, Term, LogTerm, Index, Commit uint64
 	Entries                                []Entry
 	Reject                                 bool
-	RejectHint                             uint64 // MsgAppResp reddinde: lider next için ipucu (K9)
+	RejectHint                             uint64    // MsgAppResp reddinde: lider next için ipucu (K9)
+	Snapshot                               *Snapshot // MsgSnap: parçasız tek mesaj anlık görüntü (K24)
 }
 
 // IsEmptyHardState h'nin sıfır değer olup olmadığını söyler.

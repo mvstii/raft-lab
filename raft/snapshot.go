@@ -28,3 +28,46 @@ func (n *node) Compact(index uint64, data []byte) error {
 	n.snapData = append([]byte(nil), data...)
 	return nil
 }
+
+// wellFormedSnap nil, sıfır Index/Term veya mesaj term'inden büyük snapshot term'ini eler.
+func wellFormedSnap(m pb.Message) bool {
+	s := m.Snapshot
+	return s != nil && s.Metadata.Index != 0 && s.Metadata.Term != 0 && s.Metadata.Term <= m.Term
+}
+
+// handleSnapshot takipçi tarafı (K24). m.Term == n.hs.Term varsayılır. Bozuk mesaj
+// yanıtsız yok sayılır (K12). snap.Index ≤ commit eski/çift: ack = commit, kurulum yok.
+// Aksi halde eşleşen girdiye denkse sonek korunur, değilse log boşaltılır.
+func (n *node) handleSnapshot(m pb.Message) {
+	if !wellFormedSnap(m) {
+		return
+	}
+	switch n.state {
+	case StateLeader:
+		return // aynı term'de ikinci lider yok (K5)
+	case StateCandidate:
+		n.becomeFollower(n.hs.Term, m.From)
+	default:
+		n.lead = m.From
+		n.resetElectionTimer()
+	}
+	resp := pb.Message{Type: pb.MsgAppResp, From: n.id, To: m.From, Term: n.hs.Term}
+	meta := m.Snapshot.Metadata
+	if meta.Index <= n.hs.Commit {
+		resp.Index = n.hs.Commit
+		n.msgs = append(n.msgs, resp)
+		return
+	}
+	if n.matchTerm(meta.Index, meta.Term) {
+		n.log = append([]Entry(nil), n.log[meta.Index-n.snap.Index:]...)
+		n.stabled = max(n.stabled, meta.Index)
+	} else {
+		n.log = nil
+		n.stabled = meta.Index
+	}
+	n.snap = meta
+	n.snapData = append([]byte(nil), m.Snapshot.Data...)
+	n.hs.Commit = meta.Index
+	resp.Index = meta.Index
+	n.msgs = append(n.msgs, resp)
+}
