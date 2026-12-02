@@ -116,7 +116,7 @@ func TestMidDrainMaxDownRespected(t *testing.T) {
 }
 
 func TestPersistCrashSeeds(t *testing.T) {
-	if mids := runLogSafety(t, "persistcrash", PersistCrashConfig); mids == 0 {
+	if st := runLogSafety(t, "persistcrash", PersistCrashConfig); st.mids == 0 {
 		t.Fatal("no mid-drain kill fired across persistcrash seeds")
 	}
 }
