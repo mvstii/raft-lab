@@ -44,6 +44,9 @@ type invariants struct {
 	// allowUnrecordedLead yalnız testler içindir: elle mesaj enjekte eden testler
 	// lidersiz bir term'de Lead!=0 üretir; bayrak kapalıyken bu LeadConsistency ihlalidir.
 	allowUnrecordedLead bool
+
+	// safetyOnly yalnız hunt (K30): I2/I3/I8/I10/I12/CommitMonotonic sessiz; durum yine güncellenir.
+	safetyOnly bool
 }
 
 // commitRec bir girdinin ilk commit kaydıdır. at: commit'i ilk kalıcılaştıran
@@ -59,11 +62,11 @@ func newInvariants(nodes int) *invariants {
 // check düğümün yeni durumunu denetler; ihlalde (ad, ayrıntı) döner.
 func (v *invariants) check(id uint64, st raft.Status) (name, detail string) {
 	i := id - 1
-	if st.Term < v.maxTerm[i] {
+	if st.Term < v.maxTerm[i] && !v.safetyOnly {
 		return "TermMonotonic", "node " + u(id) + " term " + u(v.maxTerm[i]) + " -> " + u(st.Term)
 	}
-	v.maxTerm[i] = st.Term
-	if r := v.vote[i]; st.Vote != 0 && r.vote != 0 && r.term == st.Term && r.vote != st.Vote {
+	v.maxTerm[i] = max(v.maxTerm[i], st.Term)
+	if r := v.vote[i]; st.Vote != 0 && r.vote != 0 && r.term == st.Term && r.vote != st.Vote && !v.safetyOnly {
 		return "VoteOnce", "node " + u(id) + " term " + u(st.Term) + " vote " + u(r.vote) + " -> " + u(st.Vote)
 	}
 	if st.Vote != 0 {
@@ -103,22 +106,26 @@ func u(x uint64) string { return strconv.FormatUint(x, 10) }
 func (v *invariants) afterSave(id uint64, disks []memDisk, prevCommit, nodeTerm, firstNew uint64) (name, detail string) {
 	d := &disks[id-1]
 	i := id - 1
-	if d.hs.Term < v.diskTerm[i] {
+	if d.hs.Term < v.diskTerm[i] && !v.safetyOnly {
 		return "TermMonotonic", "disk node " + u(id) + " term " + u(v.diskTerm[i]) + " -> " + u(d.hs.Term)
 	}
-	v.diskTerm[i] = d.hs.Term
-	if r := v.diskVote[i]; r.vote != 0 && r.term == d.hs.Term && r.vote != d.hs.Vote {
+	v.diskTerm[i] = max(v.diskTerm[i], d.hs.Term)
+	if r := v.diskVote[i]; r.vote != 0 && r.term == d.hs.Term && r.vote != d.hs.Vote && !v.safetyOnly {
 		return "VoteOnce", "disk node " + u(id) + " term " + u(d.hs.Term) + " vote " + u(r.vote) + " -> " + u(d.hs.Vote)
 	}
 	if d.hs.Vote != 0 {
 		v.diskVote[i] = voteRec{d.hs.Term, d.hs.Vote}
 	}
-	if d.hs.Commit < prevCommit {
+	if d.hs.Commit < prevCommit && !v.safetyOnly {
 		return "CommitMonotonic", "node " + u(id) + " commit " + u(prevCommit) + " -> " + u(d.hs.Commit)
 	}
 	last := d.lastIndex()
-	if d.hs.Commit > last {
-		return "CommitMonotonic", "node " + u(id) + " commit " + u(d.hs.Commit) + " beyond log " + u(last)
+	commit := d.hs.Commit
+	if commit > last {
+		if !v.safetyOnly {
+			return "CommitMonotonic", "node " + u(id) + " commit " + u(d.hs.Commit) + " beyond log " + u(last)
+		}
+		commit = last // kapalı invariant sahte açık ihlal üretmesin
 	}
 	if sm := d.snap.Metadata; sm.Index > d.hs.Commit {
 		return "CompactedPrefixCommitted", "node " + u(id) + " snapshot index " + u(sm.Index) + " > commit " + u(d.hs.Commit)
@@ -150,7 +157,7 @@ func (v *invariants) afterSave(id uint64, disks []memDisk, prevCommit, nodeTerm,
 		lo = firstNew
 	}
 	lo = max(lo, d.snap.Metadata.Index+1) // kırpılmış önek I11 ile denetlenir
-	for i := lo; i <= d.hs.Commit; i++ {
+	for i := lo; i <= commit; i++ {
 		e, _ := d.entry(i)
 		if i <= uint64(len(v.committed)) {
 			if c := v.committed[i-1]; c.term != e.Term || c.dh != dataHash(e.Data) {
@@ -193,7 +200,7 @@ func (v *invariants) snapConsistent(id uint64, d *memDisk) (name, detail string)
 // beforeSave I12: Save'e girecek snapshot, düğümün kalıcı snapshot indeksinden geri gitmemeli
 // (Save ÖNCESİ denetlenir; yoksa depo hatası sim hatası olurdu).
 func (v *invariants) beforeSave(id uint64, snap *pb.Snapshot) (name, detail string) {
-	if snap != nil && snap.Metadata.Index < v.diskSnap[id-1] {
+	if snap != nil && snap.Metadata.Index < v.diskSnap[id-1] && !v.safetyOnly {
 		return "SnapshotMonotonic", "node " + u(id) + " snapshot " + u(v.diskSnap[id-1]) + " -> " + u(snap.Metadata.Index)
 	}
 	return "", ""
@@ -219,7 +226,7 @@ func (v *invariants) leaderComplete(id uint64, d *memDisk, term uint64, from int
 
 // onApply I8 (art arda, bir kez) ve I6 (indeks başına tek term+veri).
 func (v *invariants) onApply(id uint64, e raft.Entry) (name, detail string) {
-	if e.Index != v.lastApply[id-1]+1 {
+	if e.Index != v.lastApply[id-1]+1 && !v.safetyOnly {
 		return "ApplyOrder", "node " + u(id) + " applied " + u(e.Index) + " after " + u(v.lastApply[id-1])
 	}
 	v.lastApply[id-1] = e.Index
@@ -259,6 +266,9 @@ func (v *invariants) resetMem(id uint64, hs raft.HardState) {
 // persistBeforeSend I10: m gönderilmeden önce göndericinin diski m'nin dayandığı
 // durumu içermeli. İhlalde ayrıntı, aksi halde "" döner.
 func (v *invariants) persistBeforeSend(d *memDisk, m pb.Message) string {
+	if v.safetyOnly {
+		return ""
+	}
 	if m.Term > d.hs.Term {
 		return m.Type.String() + " term " + u(m.Term) + " > disk term " + u(d.hs.Term)
 	}

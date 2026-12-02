@@ -7,8 +7,10 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/mvstii/raft-lab/raft"
 	"github.com/mvstii/raft-lab/sim"
 )
 
@@ -23,12 +25,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	duration := fs.Duration("duration", 10*time.Second, "simüle edilecek süre (ms'nin katı)")
 	faults := fs.String("faults", "kill", "hatalar (virgüllü): kill,part,delay,drop,dup,mid | all | none")
 	tracePath := fs.String("trace", "", "JSONL iz dosyası (boş: yazma)")
+	hunt := fs.Int("hunt", 0, "hata avı: bayrak başına denenecek tohum sayısı (1..N; 0: kapalı)")
+	bug := fs.String("bug", "all", "hata avı bayrağı: all | "+bugList())
+	safetyOnly := fs.Bool("safety-only", false, "hata avında yalnız-güvenlik sütunu (tüm-invariant avı atlanır)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "raftsim: beklenmeyen argüman %q\n", fs.Arg(0))
 		return 2
+	}
+	if *hunt != 0 {
+		return runHunt(*hunt, *bug, *safetyOnly, stdout, stderr)
 	}
 	if *duration <= 0 || *duration%time.Millisecond != 0 {
 		fmt.Fprintln(stderr, "raftsim: -duration pozitif ve ms katı olmalı")
@@ -119,4 +127,45 @@ func faultConfig(seed uint64, sel map[string]bool) sim.Config {
 		c.Faults.MidDrainPermille = sim.PersistCrashConfig(seed).Faults.MidDrainPermille
 	}
 	return c
+}
+
+func bugList() string {
+	var n []string
+	for _, b := range raft.BugNames {
+		n = append(n, b.Name)
+	}
+	return strings.Join(n, " | ")
+}
+
+// runHunt bayrakları paralel avlar (goroutine yalnız burada); çıktı bayrak tablosu sırasındadır.
+// Tablo iki sütun grubu taşır: tüm invariant'lar ve yalnız-güvenlik. -safety-only yalnız
+// tüm-invariant avını atlar (yalnız-güvenlik sütunu).
+func runHunt(seeds int, bug string, safetyOnly bool, stdout, stderr io.Writer) int {
+	if seeds < 1 {
+		fmt.Fprintln(stderr, "raftsim: -hunt >= 1 olmalı")
+		return 2
+	}
+	rows := []sim.HuntRow{}
+	for _, b := range raft.BugNames {
+		if bug == "all" || bug == b.Name {
+			rows = append(rows, sim.HuntRow{Bug: b.Name})
+		}
+	}
+	if len(rows) == 0 {
+		fmt.Fprintf(stderr, "raftsim: bilinmeyen -bug %q (all | %s)\n", bug, bugList())
+		return 2
+	}
+	var wg sync.WaitGroup
+	for i := range rows {
+		bit, _ := raft.BugByName(rows[i].Bug)
+		if !safetyOnly {
+			wg.Add(1)
+			go func() { defer wg.Done(); rows[i].Full = sim.Hunt(bit, seeds, false) }()
+		}
+		wg.Add(1)
+		go func() { defer wg.Done(); rows[i].Safety = sim.Hunt(bit, seeds, true) }()
+	}
+	wg.Wait()
+	fmt.Fprint(stdout, sim.FormatHuntTable(rows))
+	return 0
 }

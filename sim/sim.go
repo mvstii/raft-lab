@@ -110,6 +110,7 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 		inv:      newInvariants(cfg.Nodes),
 		leaderMs: -1,
 	}
+	s.inv.safetyOnly = cfg.SafetyOnly
 	for id := uint64(1); id <= uint64(cfg.Nodes); id++ {
 		s.peers = append(s.peers, id)
 	}
