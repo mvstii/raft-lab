@@ -14,6 +14,12 @@ import (
 
 var seeds = flag.Int("seeds", 20, "kaç tohum denenecek (1..seeds)")
 
+// Gecelik koşu bayrakları (TestNightly; -nightly yoksa atlanır).
+var (
+	nightly  = flag.Bool("nightly", false, "TestNightly gecelik taramayı çalıştırır")
+	seedFrom = flag.Uint64("seed-from", 1, "TestNightly ilk tohum (seeds adet ardışık)")
+)
+
 func parseTrace(t *testing.T, b []byte) []Event {
 	t.Helper()
 	var evs []Event
