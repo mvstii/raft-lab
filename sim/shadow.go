@@ -12,7 +12,7 @@ func (s *Sim) shadowSave(id uint64, r raft.Ready) error {
 	if s.shadow == nil {
 		return nil
 	}
-	return s.shadow[id-1].Save(r.HardState, nil, r.Entries)
+	return s.shadow[id-1].Save(r.HardState, r.Snapshot, r.Entries)
 }
 
 // shadowCheck revive'da gölge deponun Load'unun memDisk ile aynı olduğunu denetler.

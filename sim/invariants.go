@@ -115,17 +115,25 @@ func (v *invariants) afterSave(id uint64, disks []memDisk, prevCommit, nodeTerm,
 	if d.hs.Commit < prevCommit {
 		return "CommitMonotonic", "node " + u(id) + " commit " + u(prevCommit) + " -> " + u(d.hs.Commit)
 	}
-	if d.hs.Commit > uint64(len(d.entries)) {
-		return "CommitMonotonic", "node " + u(id) + " commit " + u(d.hs.Commit) + " beyond log " + u(uint64(len(d.entries)))
+	last := d.lastIndex()
+	if d.hs.Commit > last {
+		return "CommitMonotonic", "node " + u(id) + " commit " + u(d.hs.Commit) + " beyond log " + u(last)
 	}
 	if firstNew > 0 {
-		for i := firstNew; i <= uint64(len(d.entries)); i++ {
+		for i := firstNew; i <= last; i++ {
+			mine, ok := d.chainAt(i)
+			if !ok {
+				continue
+			}
 			for j := range disks {
-				if uint64(j) == id-1 || uint64(len(disks[j].entries)) < i {
+				if uint64(j) == id-1 {
 					continue
 				}
-				if o := disks[j].entries[i-1]; o.Term == d.entries[i-1].Term && disks[j].chain[i-1] != d.chain[i-1] {
-					return "LogMatching", "index " + u(i) + " term " + u(o.Term) + " differs between nodes " + u(id) + " and " + u(uint64(j)+1)
+				// Zincir tabanı snapshot verisinden küresel zincir olduğundan kalan sonek karşılaştırılabilir.
+				if oc, ok := disks[j].chainAt(i); ok {
+					if o, _ := disks[j].entry(i); o.Term == d.entries[i-d.snap.Metadata.Index-1].Term && oc != mine {
+						return "LogMatching", "index " + u(i) + " term " + u(o.Term) + " differs between nodes " + u(id) + " and " + u(uint64(j)+1)
+					}
 				}
 			}
 		}
@@ -134,14 +142,17 @@ func (v *invariants) afterSave(id uint64, disks []memDisk, prevCommit, nodeTerm,
 	if firstNew > 0 && firstNew < lo {
 		lo = firstNew
 	}
+	lo = max(lo, d.snap.Metadata.Index+1) // kırpılmış önek I11 ile denetlenir
 	for i := lo; i <= d.hs.Commit; i++ {
-		e := d.entries[i-1]
+		e, _ := d.entry(i)
 		if i <= uint64(len(v.committed)) {
 			if c := v.committed[i-1]; c.term != e.Term || c.dh != dataHash(e.Data) {
 				return "StateMachineSafety", "node " + u(id) + " index " + u(i) + " committed as term " + u(c.term) + ", disk has term " + u(e.Term)
 			}
-		} else {
+		} else if i == uint64(len(v.committed))+1 {
 			v.committed = append(v.committed, commitRec{term: e.Term, at: nodeTerm, dh: dataHash(e.Data)})
+		} else {
+			return "CompactedPrefixCommitted", "node " + u(id) + " commit " + u(i) + " recorded before compacted prefix committed"
 		}
 	}
 	return "", ""
@@ -155,7 +166,10 @@ func (v *invariants) leaderComplete(id uint64, d *memDisk, term uint64, from int
 		if c.at >= term {
 			continue
 		}
-		if i >= len(d.entries) || d.entries[i].Term != c.term || dataHash(d.entries[i].Data) != c.dh {
+		if uint64(i+1) <= d.snap.Metadata.Index {
+			continue // kırpılmış önek: I11 SnapshotConsistency kapsar
+		}
+		if e, ok := d.entry(uint64(i) + 1); !ok || e.Term != c.term || dataHash(e.Data) != c.dh {
 			return "LeaderCompleteness", "leader " + u(id) + " term " + u(term) + " lacks committed index " + u(uint64(i)+1) + " term " + u(c.term)
 		}
 	}
@@ -176,6 +190,15 @@ func (v *invariants) onApply(id uint64, e raft.Entry) (name, detail string) {
 	} else {
 		v.applied = append(v.applied, r)
 	}
+	return "", ""
+}
+
+// onInstall durum makinesi snapshot kurulumu: lastApply'ı geri almaz (I13 uzantısı).
+func (v *invariants) onInstall(id, index uint64) (name, detail string) {
+	if index < v.lastApply[id-1] {
+		return "CompactedPrefixCommitted", "node " + u(id) + " snapshot install " + u(index) + " rolls back applied " + u(v.lastApply[id-1])
+	}
+	v.lastApply[id-1] = index
 	return "", ""
 }
 
@@ -208,12 +231,15 @@ func (v *invariants) persistBeforeSend(d *memDisk, m pb.Message) string {
 			return "MsgVote self-vote " + u(m.From) + " term " + u(m.Term) + " not on disk (vote " + u(d.hs.Vote) + " term " + u(d.hs.Term) + ")"
 		}
 	case pb.MsgAppResp:
-		if !m.Reject && m.Index > uint64(len(d.entries)) {
-			return "MsgAppResp index " + u(m.Index) + " > disk last " + u(uint64(len(d.entries)))
+		if !m.Reject && m.Index > d.lastIndex() {
+			return "MsgAppResp index " + u(m.Index) + " > disk last " + u(d.lastIndex())
 		}
 	case pb.MsgApp:
 		for _, e := range m.Entries {
-			if e.Index == 0 || e.Index > uint64(len(d.entries)) || d.entries[e.Index-1].Term != e.Term {
+			if e.Index <= d.snap.Metadata.Index && e.Index != 0 {
+				continue // kırpılmış önek: I11 kapsar
+			}
+			if de, ok := d.entry(e.Index); !ok || de.Term != e.Term {
 				return "MsgApp entry index " + u(e.Index) + " term " + u(e.Term) + " not on disk"
 			}
 		}

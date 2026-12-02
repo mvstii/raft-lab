@@ -47,6 +47,11 @@ type Workload struct {
 	UntilMs       int64
 }
 
+// SnapConfig snapshot tetikleme ayarı. Every: applied-snapIndex >= Every ise Compact (0 → kapalı).
+type SnapConfig struct {
+	Every uint64
+}
+
 // Config simülasyon yapılandırması.
 type Config struct {
 	Seed       uint64
@@ -55,6 +60,12 @@ type Config struct {
 	Net        NetConfig
 	Faults     Faults
 	Workload   Workload
+	// Snapshot sürücü tetikli log kırpma (K21); Every=0 → kapalı (altın hash aynı).
+	Snapshot SnapConfig
+	// Bugs raft.Bugs bit maskesi (K30); 0 → doğru Raft. Çekirdeğe iletim adım 11'de.
+	Bugs uint64
+	// SafetyOnly yalnız hunt: I2/I3/I8/I10/I12/CommitMonotonic kapalı (K30).
+	SafetyOnly bool
 	// NewNode düğüm fabrikasıdır; nil ise raft.NewNode.
 	NewNode func(raft.Config) (raft.Node, error)
 }
@@ -105,6 +116,8 @@ func (c Config) Validate() error {
 		return errors.New("sim: MaxDown must be in [0,Nodes)")
 	case c.Faults.MidDrainPermille < 0 || c.Faults.MidDrainPermille > 1000:
 		return errors.New("sim: MidDrainPermille must be in [0,1000]")
+	case c.Snapshot.Every > 1_000_000:
+		return errors.New("sim: Snapshot.Every must be in [0,1000000]")
 	}
 	return nil
 }
@@ -140,5 +153,12 @@ func Figure8Config(seed uint64) Config {
 func PersistCrashConfig(seed uint64) Config {
 	c := Figure8Config(seed)
 	c.Faults.MidDrainPermille = 500
+	return c
+}
+
+// SnapChaosConfig PersistCrashConfig + snapshot her 32 uygulanan girdide (K21).
+func SnapChaosConfig(seed uint64) Config {
+	c := PersistCrashConfig(seed)
+	c.Snapshot.Every = 32
 	return c
 }

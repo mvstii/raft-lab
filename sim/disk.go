@@ -20,8 +20,8 @@ type memDisk struct {
 	chain     []uint64 // chain[i]: girdi entries[i]'ye kadar FNV-64a zincir hash'i (LogMatching)
 }
 
-// last son girdi indeksi (girdi yoksa snap.Index).
-func (d *memDisk) last() uint64 { return d.snap.Metadata.Index + uint64(len(d.entries)) }
+// lastIndex son girdi indeksi (girdi yoksa snap.Index).
+func (d *memDisk) lastIndex() uint64 { return d.snap.Metadata.Index + uint64(len(d.entries)) }
 
 // Save storage.Store (K26): sıra snap → hs → ents. Önce sonuç durumu doğrulanır;
 // hata durumunda hiçbir şey değişmez.
@@ -31,7 +31,7 @@ func (d *memDisk) Save(hs pb.HardState, snap *pb.Snapshot, ents []pb.Entry) erro
 			return errors.New("sim: disk: entry index gap")
 		}
 	}
-	base, baseTerm, last := d.snap.Metadata.Index, d.snap.Metadata.Term, d.last()
+	base, baseTerm, last := d.snap.Metadata.Index, d.snap.Metadata.Term, d.lastIndex()
 	install := false
 	drop := false // snapshot tüm girdileri siler
 	if snap != nil {
@@ -92,7 +92,7 @@ func (d *memDisk) applySnap(snap pb.Snapshot, drop bool) {
 		rest = append(rest, d.entries[snap.Metadata.Index-d.snap.Metadata.Index:]...)
 	}
 	d.snap = pb.Snapshot{Metadata: snap.Metadata, Data: append([]byte(nil), snap.Data...)}
-	d.baseChain = dataHash(snap.Data)
+	d.baseChain = snapBase(snap.Data)
 	d.entries, d.chain = nil, nil
 	d.apply(d.hs, rest)
 }
@@ -142,4 +142,47 @@ func chainHash(prev uint64, e raft.Entry) uint64 {
 	h := fnv.New64a()
 	_, _ = h.Write(b[:])
 	return h.Sum64()
+}
+
+// smData durum makinesi özetini snapshot verisine kodlar: 16 bayt LE (index, özet) (V1).
+func smData(index, hash uint64) []byte {
+	b := make([]byte, 16)
+	binary.LittleEndian.PutUint64(b[0:], index)
+	binary.LittleEndian.PutUint64(b[8:], hash)
+	return b
+}
+
+// parseSmData smData'yı çözer; biçim uymazsa ok=false.
+func parseSmData(b []byte) (index, hash uint64, ok bool) {
+	if len(b) != 16 {
+		return 0, 0, false
+	}
+	return binary.LittleEndian.Uint64(b[0:]), binary.LittleEndian.Uint64(b[8:]), true
+}
+
+// snapBase snapshot verisinden zincir tabanını türetir: sim verisinde küresel zincir
+// değeri (düğümler arası karşılaştırılabilir), değilse dataHash.
+func snapBase(b []byte) uint64 {
+	if _, h, ok := parseSmData(b); ok {
+		return h
+	}
+	return dataHash(b)
+}
+
+// entry i indeksli girdiyi döner; kırpılmış (≤snap.Index) veya log dışıysa ok=false.
+func (d *memDisk) entry(i uint64) (raft.Entry, bool) {
+	b := d.snap.Metadata.Index
+	if i <= b || i > d.lastIndex() {
+		return raft.Entry{}, false
+	}
+	return d.entries[i-b-1], true
+}
+
+// chainAt i indeksli girdiye kadarki zincir hash'i (i kırpılmış/log dışıysa ok=false).
+func (d *memDisk) chainAt(i uint64) (uint64, bool) {
+	b := d.snap.Metadata.Index
+	if i <= b || i > d.lastIndex() {
+		return 0, false
+	}
+	return d.chain[i-b-1], true
 }

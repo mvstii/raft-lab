@@ -68,6 +68,7 @@ type Sim struct {
 	peers    []uint64
 	nodes    []raft.Node // ölü düğüm nil
 	disks    []memDisk
+	sm       []smState     // düğüm başına durum makinesi özeti (V1); enkarnasyonla sıfırlanır
 	gen      []uint64      // düğüm başına ölüm nesli (her kill artırır)
 	ticks    []uint64      // tüm enkarnasyonlar toplamı
 	last     []raft.Status // observe: düğümün son gözlenen durumu
@@ -102,6 +103,7 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 		armed:    make([]armState, cfg.Nodes),
 		nodes:    make([]raft.Node, cfg.Nodes),
 		disks:    make([]memDisk, cfg.Nodes),
+		sm:       make([]smState, cfg.Nodes),
 		ticks:    make([]uint64, cfg.Nodes),
 		gen:      make([]uint64, cfg.Nodes),
 		last:     make([]raft.Status, cfg.Nodes),
@@ -172,7 +174,19 @@ func (s *Sim) newIncarnation(id uint64) (raft.Node, error) {
 	if err := s.shadowCheck(id); err != nil {
 		return nil, err
 	}
+	// K28: durum makinesi snapshot verisinden kurulur; Committed snap.Index+1'den yeniden oynatılır.
+	var snap *pb.Snapshot
+	s.sm[id-1] = smState{}
+	if d.snap.Metadata.Index > 0 {
+		snap = &pb.Snapshot{Metadata: d.snap.Metadata, Data: append([]byte(nil), d.snap.Data...)}
+		si, sh, ok := parseSmData(d.snap.Data)
+		if !ok || si != d.snap.Metadata.Index {
+			return nil, errors.New("sim: disk snapshot data malformed")
+		}
+		s.sm[id-1] = smState{index: si, hash: sh, snapIdx: si}
+	}
 	s.inv.resetApply(id)
+	s.inv.lastApply[id-1] = d.snap.Metadata.Index
 	s.inv.resetMem(id, d.hs)
 	return s.cfg.NewNode(raft.Config{
 		ID:            id,
@@ -180,6 +194,7 @@ func (s *Sim) newIncarnation(id uint64) (raft.Node, error) {
 		ElectionTick:  electionTick,
 		HeartbeatTick: heartbeatTick,
 		HardState:     d.hs,
+		Snapshot:      snap,
 		Entries:       d.entries,
 		Rand:          rand.New(rand.NewPCG(s.cfg.Seed, raftStream+id<<32+s.gen[id-1])),
 	})
@@ -332,7 +347,7 @@ func (s *Sim) deliver(m pb.Message, mid uint64) error {
 		s.emit(Event{Node: m.To, Kind: KindDrop, ID: mid, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Note: "dead"})
 		return nil
 	}
-	s.emit(Event{Node: m.To, Kind: KindDeliver, ID: mid, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: m.Index, Commit: m.Commit})
+	s.emit(Event{Node: m.To, Kind: KindDeliver, ID: mid, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: traceIndex(m), Commit: m.Commit})
 	if err := n.Step(m); err != nil {
 		s.emit(Event{Node: m.To, Kind: KindStepErr, From: m.From, To: m.To, Msg: m.Type.String(), Note: err.Error()})
 	}
@@ -359,7 +374,7 @@ func (s *Sim) drain(id uint64) error {
 			}
 		}
 		midPoint := -1 // K16: bu Ready'de ara-drain çökmesi noktası (-1: yok)
-		if a := s.armed[id-1]; a.on && (!pb.IsEmptyHardState(r.HardState) || len(r.Entries) > 0) {
+		if a := s.armed[id-1]; a.on && (!pb.IsEmptyHardState(r.HardState) || len(r.Entries) > 0 || r.Snapshot != nil) {
 			if s.faultsActive() {
 				midPoint = a.point
 			} else {
@@ -371,7 +386,7 @@ func (s *Sim) drain(id uint64) error {
 			return nil
 		}
 		prevCommit := s.disks[id-1].hs.Commit
-		if err := s.disks[id-1].Save(r.HardState, nil, r.Entries); err != nil {
+		if err := s.disks[id-1].Save(r.HardState, r.Snapshot, r.Entries); err != nil {
 			return err
 		}
 		if err := s.shadowSave(id, r); err != nil {
@@ -387,6 +402,13 @@ func (s *Sim) drain(id uint64) error {
 		}
 		if err := s.checkLateCommits(nCommitted); err != nil {
 			return err
+		}
+		if r.Snapshot != nil {
+			note := "install"
+			if r.Snapshot.Metadata.Index <= s.sm[id-1].index {
+				note = "local"
+			}
+			s.emit(Event{Node: id, Kind: KindSnapshot, Term: r.Snapshot.Metadata.Term, Index: r.Snapshot.Metadata.Index, Note: note})
 		}
 		if !pb.IsEmptyHardState(r.HardState) || len(r.Entries) > 0 {
 			ev := Event{Node: id, Kind: KindPersist, Term: r.HardState.Term, Vote: r.HardState.Vote, Commit: r.HardState.Commit}
@@ -413,13 +435,25 @@ func (s *Sim) drain(id uint64) error {
 				return err
 			}
 		}
+		if r.Snapshot != nil && r.Snapshot.Metadata.Index > s.sm[id-1].index {
+			if name, detail := s.inv.onInstall(id, r.Snapshot.Metadata.Index); name != "" {
+				return s.violate(id, n.Status().Term, name, detail)
+			}
+			if err := s.sm[id-1].install(r.Snapshot); err != nil {
+				return err
+			}
+		}
 		for _, e := range r.Committed {
 			s.emit(Event{Node: id, Kind: KindApply, Term: e.Term, Index: e.Index})
 			if name, detail := s.inv.onApply(id, e); name != "" {
 				return s.violate(id, n.Status().Term, name, detail)
 			}
+			s.sm[id-1].apply(e)
 		}
 		n.Advance(r)
+		if err := s.maybeCompact(id, n); err != nil {
+			return err
+		}
 	}
 }
 
@@ -432,7 +466,7 @@ func (s *Sim) sendAll(id uint64, n raft.Node, msgs []pb.Message) error {
 		}
 		s.msgN++
 		mid := s.msgN
-		s.emit(Event{Node: id, Kind: KindSend, ID: mid, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: m.Index, Commit: m.Commit})
+		s.emit(Event{Node: id, Kind: KindSend, ID: mid, From: m.From, To: m.To, Msg: m.Type.String(), Term: m.Term, Index: traceIndex(m), Commit: m.Commit})
 		s.route(m, mid)
 	}
 	return nil
