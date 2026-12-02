@@ -77,7 +77,7 @@ func (n *node) sendAppend(i int) {
 		if hi-prev > maxAppBatch {
 			hi = prev + maxAppBatch
 		}
-		es = append(es, n.log[prev:hi]...)
+		es = append(es, n.log[prev-n.snap.Index:hi-n.snap.Index]...)
 	}
 	n.msgs = append(n.msgs, pb.Message{Type: pb.MsgApp, From: n.id, To: n.peers[i], Term: n.hs.Term,
 		LogTerm: n.term(prev), Index: prev, Entries: es, Commit: n.hs.Commit})

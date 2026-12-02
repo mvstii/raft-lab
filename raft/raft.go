@@ -10,9 +10,10 @@ type node struct {
 	hs                                pb.HardState
 	prevHS                            pb.HardState // son Advance edilen (diskte olduğu bilinen)
 	msgs                              []pb.Message
-	log                               []Entry // tek log: log[i-1].Index == i
-	stabled                           uint64  // diske yazıldığı bilinen ilk stabled girdi
-	applied                           uint64  // Ready ile uygulanmak üzere verilip onaylanan
+	snap                              pb.SnapshotMetadata // kırpılmış önek ucu (K23)
+	log                               []Entry             // log[k].Index == snap.Index+1+k
+	stabled                           uint64              // diske yazıldığı bilinen ilk stabled girdi
+	applied                           uint64              // Ready ile uygulanmak üzere verilip onaylanan
 	electionTick, heartbeatTick       int
 	electionElapsed, heartbeatElapsed int
 	timeout                           int    // bu turun rastgele seçim zaman aşımı (tık)
@@ -77,11 +78,11 @@ func (n *node) Ready() Ready {
 	if n.hs != n.prevHS {
 		r.HardState = n.hs
 	}
-	r.Entries = cloneEntries(n.log[n.stabled:])
+	r.Entries = cloneEntries(n.log[n.stabled-n.snap.Index:])
 	if len(n.msgs) > 0 {
 		r.Messages = append([]pb.Message(nil), n.msgs...)
 	}
-	r.Committed = cloneEntries(n.log[n.applied:n.hs.Commit])
+	r.Committed = cloneEntries(n.log[max(n.applied, n.snap.Index)-n.snap.Index : n.hs.Commit-n.snap.Index])
 	return r
 }
 
