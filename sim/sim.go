@@ -385,6 +385,9 @@ func (s *Sim) drain(id uint64) error {
 			s.killArmed(id, "mid=save") // Ready'den hiçbir şey kalıcı olmaz
 			return nil
 		}
+		if name, detail := s.inv.beforeSave(id, r.Snapshot); name != "" {
+			return s.violate(id, n.Status().Term, name, detail)
+		}
 		prevCommit := s.disks[id-1].hs.Commit
 		if err := s.disks[id-1].Save(r.HardState, r.Snapshot, r.Entries); err != nil {
 			return err

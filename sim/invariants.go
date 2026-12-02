@@ -35,6 +35,7 @@ type invariants struct {
 	// Disk tarafı (K17, R3): revive'da sıfırlanmaz; afterSave denetler.
 	diskTerm []uint64
 	diskVote []voteRec
+	diskSnap []uint64 // I12: düğümün gördüğü en yüksek kalıcı snapshot indeksi (enkarnasyonlar arası)
 
 	committed []commitRec // indeks-1; ilk commit edilen girdi (I5, I6)
 	applied   []applyRec  // indeks-1; ilk uygulanan (term, veri) (I6)
@@ -47,12 +48,12 @@ type invariants struct {
 
 // commitRec bir girdinin ilk commit kaydıdır. at: commit'i ilk kalıcılaştıran
 // düğümün o andaki term'i (commit'i önce lider ilerletir) = committedAt (R3).
-type commitRec struct{ term, at, dh uint64 }
+type commitRec struct{ term, at, dh, chain uint64 } // chain: küresel commit zinciri (V1)
 
 type applyRec struct{ term, dh uint64 }
 
 func newInvariants(nodes int) *invariants {
-	return &invariants{maxTerm: make([]uint64, nodes), vote: make([]voteRec, nodes), diskTerm: make([]uint64, nodes), diskVote: make([]voteRec, nodes), lastApply: make([]uint64, nodes)}
+	return &invariants{maxTerm: make([]uint64, nodes), vote: make([]voteRec, nodes), diskTerm: make([]uint64, nodes), diskVote: make([]voteRec, nodes), diskSnap: make([]uint64, nodes), lastApply: make([]uint64, nodes)}
 }
 
 // check düğümün yeni durumunu denetler; ihlalde (ad, ayrıntı) döner.
@@ -119,6 +120,12 @@ func (v *invariants) afterSave(id uint64, disks []memDisk, prevCommit, nodeTerm,
 	if d.hs.Commit > last {
 		return "CommitMonotonic", "node " + u(id) + " commit " + u(d.hs.Commit) + " beyond log " + u(last)
 	}
+	if sm := d.snap.Metadata; sm.Index > d.hs.Commit {
+		return "CompactedPrefixCommitted", "node " + u(id) + " snapshot index " + u(sm.Index) + " > commit " + u(d.hs.Commit)
+	}
+	if name, detail := v.snapConsistent(id, d); name != "" {
+		return name, detail
+	}
 	if firstNew > 0 {
 		for i := firstNew; i <= last; i++ {
 			mine, ok := d.chainAt(i)
@@ -150,10 +157,44 @@ func (v *invariants) afterSave(id uint64, disks []memDisk, prevCommit, nodeTerm,
 				return "StateMachineSafety", "node " + u(id) + " index " + u(i) + " committed as term " + u(c.term) + ", disk has term " + u(e.Term)
 			}
 		} else if i == uint64(len(v.committed))+1 {
-			v.committed = append(v.committed, commitRec{term: e.Term, at: nodeTerm, dh: dataHash(e.Data)})
+			var prev uint64
+			if n := len(v.committed); n > 0 {
+				prev = v.committed[n-1].chain
+			}
+			v.committed = append(v.committed, commitRec{term: e.Term, at: nodeTerm, dh: dataHash(e.Data), chain: chainHash(prev, e)})
 		} else {
 			return "CompactedPrefixCommitted", "node " + u(id) + " commit " + u(i) + " recorded before compacted prefix committed"
 		}
+	}
+	return "", ""
+}
+
+// snapConsistent I11: kalıcı snapshot (Index, Term) commit kaydıyla, Data özeti küresel
+// commit zinciriyle uyuşmalı. Yalnız snapshot indeksi değişince denetlenir; I12 tabanını günceller.
+func (v *invariants) snapConsistent(id uint64, d *memDisk) (name, detail string) {
+	sm := d.snap.Metadata
+	if sm.Index == 0 || sm.Index == v.diskSnap[id-1] {
+		return "", ""
+	}
+	if sm.Index > uint64(len(v.committed)) {
+		return "SnapshotConsistency", "node " + u(id) + " snapshot " + u(sm.Index) + " beyond committed " + u(uint64(len(v.committed)))
+	}
+	c := v.committed[sm.Index-1]
+	if c.term != sm.Term {
+		return "SnapshotConsistency", "node " + u(id) + " snapshot index " + u(sm.Index) + " term " + u(sm.Term) + ", committed term " + u(c.term)
+	}
+	if i, h, ok := parseSmData(d.snap.Data); !ok || i != sm.Index || h != c.chain {
+		return "SnapshotConsistency", "node " + u(id) + " snapshot data digest differs from commit chain at " + u(sm.Index)
+	}
+	v.diskSnap[id-1] = sm.Index
+	return "", ""
+}
+
+// beforeSave I12: Save'e girecek snapshot, düğümün kalıcı snapshot indeksinden geri gitmemeli
+// (Save ÖNCESİ denetlenir; yoksa depo hatası sim hatası olurdu).
+func (v *invariants) beforeSave(id uint64, snap *pb.Snapshot) (name, detail string) {
+	if snap != nil && snap.Metadata.Index < v.diskSnap[id-1] {
+		return "SnapshotMonotonic", "node " + u(id) + " snapshot " + u(v.diskSnap[id-1]) + " -> " + u(snap.Metadata.Index)
 	}
 	return "", ""
 }
@@ -233,6 +274,10 @@ func (v *invariants) persistBeforeSend(d *memDisk, m pb.Message) string {
 	case pb.MsgAppResp:
 		if !m.Reject && m.Index > d.lastIndex() {
 			return "MsgAppResp index " + u(m.Index) + " > disk last " + u(d.lastIndex())
+		}
+	case pb.MsgSnap:
+		if m.Snapshot == nil || m.Snapshot.Metadata.Index > d.snap.Metadata.Index {
+			return "MsgSnap snapshot not on disk"
 		}
 	case pb.MsgApp:
 		for _, e := range m.Entries {
