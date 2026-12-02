@@ -13,3 +13,10 @@ func TestMemDiskConformance(t *testing.T) {
 		return func() storage.Store { return d }
 	})
 }
+
+func TestMemDiskSnapshotConformance(t *testing.T) {
+	storagetest.RunSnapshot(t, func(t *testing.T) func() storage.Store {
+		d := &memDisk{}
+		return func() storage.Store { return d }
+	})
+}

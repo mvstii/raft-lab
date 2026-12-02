@@ -166,3 +166,131 @@ func wantEnts(t *testing.T, got, want []pb.Entry) {
 		}
 	}
 }
+
+// RunSnapshot K26 snapshot kurallarını sınar (Run ile aynı newStore sözleşmesi).
+func RunSnapshot(t *testing.T, newStore func(t *testing.T) (open func() storage.Store)) {
+	t.Helper()
+	sn := func(i, term uint64, d string) *pb.Snapshot {
+		return &pb.Snapshot{Metadata: pb.SnapshotMetadata{Index: i, Term: term}, Data: []byte(d)}
+	}
+	// seeded: 1..5 term 1, hs{Term:1, Commit:2}.
+	seeded := func(t *testing.T) storage.Store {
+		s := newStore(t)()
+		mustSave(t, s, pb.HardState{Term: 1, Commit: 2}, mk(1, 1, "a", "b", "c", "d", "e"))
+		return s
+	}
+	wantState := func(t *testing.T, s storage.Store, hs pb.HardState, si, st uint64, sd string, ents []pb.Entry) {
+		t.Helper()
+		got, err := s.Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if got.HardState != hs || got.Snapshot.Metadata != (pb.SnapshotMetadata{Index: si, Term: st}) || string(got.Snapshot.Data) != sd {
+			t.Fatalf("state = hs %+v snap %+v %q, want hs %+v snap {%d %d} %q", got.HardState, got.Snapshot.Metadata, got.Snapshot.Data, hs, si, st, sd)
+		}
+		wantEnts(t, got.Entries, ents)
+	}
+	t.Run("SnapMatchingPrefixKeepsSuffix", func(t *testing.T) {
+		s := seeded(t)
+		defer s.Close()
+		if err := s.Save(pb.HardState{Term: 1, Commit: 3}, sn(3, 1, "S3"), nil); err != nil {
+			t.Fatal(err)
+		}
+		wantState(t, s, pb.HardState{Term: 1, Commit: 3}, 3, 1, "S3", mk(4, 1, "d", "e"))
+	})
+	t.Run("SnapMismatchedPrefixDropsAll", func(t *testing.T) {
+		s := seeded(t)
+		defer s.Close()
+		if err := s.Save(pb.HardState{Term: 2, Commit: 3}, sn(3, 2, "S3"), nil); err != nil {
+			t.Fatal(err)
+		}
+		wantState(t, s, pb.HardState{Term: 2, Commit: 3}, 3, 2, "S3", nil)
+		mustSave(t, s, pb.HardState{}, mk(4, 2, "x")) // zincir snap'ten sürer
+		wantState(t, s, pb.HardState{Term: 2, Commit: 3}, 3, 2, "S3", mk(4, 2, "x"))
+	})
+	t.Run("SnapBeyondLastDropsAll", func(t *testing.T) {
+		s := seeded(t)
+		defer s.Close()
+		if err := s.Save(pb.HardState{Term: 1, Commit: 7}, sn(7, 1, "S7"), nil); err != nil {
+			t.Fatal(err)
+		}
+		wantState(t, s, pb.HardState{Term: 1, Commit: 7}, 7, 1, "S7", nil)
+	})
+	t.Run("OldSnapRejected", func(t *testing.T) {
+		s := seeded(t)
+		defer s.Close()
+		if err := s.Save(pb.HardState{Term: 1, Commit: 3}, sn(3, 1, "S3"), nil); err != nil {
+			t.Fatal(err)
+		}
+		before, _ := s.Load()
+		if err := s.Save(pb.HardState{}, sn(2, 1, "S2"), nil); err == nil {
+			t.Fatal("older snapshot accepted")
+		}
+		after, err := s.Load()
+		if err != nil || after.HardState != before.HardState || after.Snapshot.Metadata != before.Snapshot.Metadata || len(after.Entries) != len(before.Entries) {
+			t.Fatalf("state changed: %+v -> %+v %v", before, after, err)
+		}
+	})
+	t.Run("EqualSnapNoop", func(t *testing.T) {
+		s := seeded(t)
+		defer s.Close()
+		if err := s.Save(pb.HardState{Term: 1, Commit: 3}, sn(3, 1, "S3"), nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Save(pb.HardState{}, sn(3, 1, "OTHER"), nil); err != nil {
+			t.Fatalf("equal snapshot: %v", err)
+		}
+		wantState(t, s, pb.HardState{Term: 1, Commit: 3}, 3, 1, "S3", mk(4, 1, "d", "e"))
+	})
+	t.Run("CommitBelowSnapRejected", func(t *testing.T) {
+		s := seeded(t)
+		defer s.Close()
+		// mevcut Commit(2) < snap.Index(4): sonuç geçersiz, durum değişmez.
+		if err := s.Save(pb.HardState{}, sn(4, 1, "S4"), nil); err == nil {
+			t.Fatal("commit below snapshot accepted")
+		}
+		wantState(t, s, pb.HardState{Term: 1, Commit: 2}, 0, 0, "", mk(1, 1, "a", "b", "c", "d", "e"))
+	})
+	t.Run("SnapPlusEntsOneCall", func(t *testing.T) {
+		s := seeded(t)
+		defer s.Close()
+		if err := s.Save(pb.HardState{Term: 2, Vote: 1, Commit: 5}, sn(3, 1, "S3"), mk(5, 2, "E")); err != nil {
+			t.Fatal(err)
+		}
+		wantState(t, s, pb.HardState{Term: 2, Vote: 1, Commit: 5}, 3, 1, "S3", append(mk(4, 1, "d"), mk(5, 2, "E")...))
+	})
+	t.Run("EntsGapRelativeToSnap", func(t *testing.T) {
+		s := seeded(t)
+		defer s.Close()
+		if err := s.Save(pb.HardState{Term: 1, Commit: 3}, sn(3, 1, "S3"), nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Save(pb.HardState{}, nil, mk(3, 1, "x")); err == nil {
+			t.Fatal("ents at snap.Index accepted")
+		}
+		if err := s.Save(pb.HardState{}, nil, mk(7, 1, "x")); err == nil {
+			t.Fatal("gap after last accepted")
+		}
+		// aynı çağrıda: snap sonrası ents[0] ≤ snap.Index
+		if err := s.Save(pb.HardState{Term: 1, Commit: 4}, sn(4, 1, "S4"), mk(4, 1, "x")); err == nil {
+			t.Fatal("ents[0] <= snap.Index accepted")
+		}
+		wantState(t, s, pb.HardState{Term: 1, Commit: 3}, 3, 1, "S3", mk(4, 1, "d", "e"))
+		mustSave(t, s, pb.HardState{Term: 2, Commit: 3}, mk(4, 2, "Y")) // snap sonrası ilk indeks geçerli, sonek kesilir
+		wantState(t, s, pb.HardState{Term: 2, Commit: 3}, 3, 1, "S3", mk(4, 2, "Y"))
+	})
+	t.Run("SnapReopen", func(t *testing.T) {
+		open := newStore(t)
+		s := open()
+		mustSave(t, s, pb.HardState{Term: 1, Commit: 2}, mk(1, 1, "a", "b", "c"))
+		if err := s.Save(pb.HardState{}, sn(2, 1, "S2"), nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		s = open()
+		defer s.Close()
+		wantState(t, s, pb.HardState{Term: 1, Commit: 2}, 2, 1, "S2", mk(3, 1, "c"))
+	})
+}
