@@ -107,10 +107,22 @@ func runRecoverTrace(cfg Config, w *os.File) (err error) {
 	return err
 }
 
+func nightlyByName(t *testing.T, name string) []nightlyCfg {
+	t.Helper()
+	for _, c := range nightlyConfigs {
+		if c.name == name {
+			return []nightlyCfg{c}
+		}
+	}
+	t.Fatalf("nightly config yok: %s", name)
+	return nil
+}
+
 func TestNightlySweepRecords(t *testing.T) {
 	out := t.TempDir()
+	snap := nightlyByName(t, "SnapChaos")
 	// Temiz config: kayıt yok, dosya yok.
-	recs, total, err := nightlySweep(nightlyConfigs[3:4], 0, 1, 2, out)
+	recs, total, err := nightlySweep(snap, 0, 1, 2, out)
 	if err != nil || len(recs) != 0 || total != 0 {
 		t.Fatalf("temiz: recs=%v total=%d err=%v", recs, total, err)
 	}
@@ -118,7 +130,7 @@ func TestNightlySweepRecords(t *testing.T) {
 		t.Fatal("temiz koşuda fail.txt yazılmamalı")
 	}
 	// Bayraklı: her tohumda ihlal; test durmaz, kayıt üst sınırı 20.
-	recs, total, err = nightlySweep(nightlyConfigs[3:4], uint64(raft.BugVoteNotPersisted), 1, 25, out)
+	recs, total, err = nightlySweep(snap, uint64(raft.BugVoteNotPersisted), 1, 25, out)
 	if err != nil {
 		t.Fatal(err)
 	}
