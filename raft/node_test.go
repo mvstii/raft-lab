@@ -732,3 +732,87 @@ func TestHigherTermVoteAfterVotingGrants(t *testing.T) {
 		t.Fatalf("Status = %+v", st)
 	}
 }
+
+func TestNewNodeSnapshotValidation(t *testing.T) {
+	snap := func(i, tm uint64) *Snapshot {
+		return &Snapshot{Metadata: pb.SnapshotMetadata{Index: i, Term: tm}, Data: []byte("d")}
+	}
+	cases := []struct {
+		name string
+		mod  func(*Config)
+		ok   bool
+	}{
+		{"snap only", func(c *Config) {
+			c.HardState = pb.HardState{Term: 2, Commit: 5}
+			c.Snapshot = snap(5, 2)
+		}, true},
+		{"snap and suffix", func(c *Config) {
+			c.HardState = pb.HardState{Term: 3, Commit: 6}
+			c.Snapshot = snap(5, 2)
+			c.Entries = []Entry{{Term: 2, Index: 6}, {Term: 3, Index: 7}}
+		}, true},
+		{"empty snap ignored", func(c *Config) {
+			c.Snapshot = snap(0, 0)
+		}, true},
+		{"index zero term set", func(c *Config) { c.HardState = pb.HardState{Term: 2}; c.Snapshot = snap(0, 1) }, false},
+		{"index set term zero", func(c *Config) { c.HardState = pb.HardState{Term: 2, Commit: 5}; c.Snapshot = snap(5, 0) }, false},
+		{"snap term above hs", func(c *Config) { c.HardState = pb.HardState{Term: 1, Commit: 5}; c.Snapshot = snap(5, 2) }, false},
+		{"commit below snap", func(c *Config) { c.HardState = pb.HardState{Term: 2, Commit: 4}; c.Snapshot = snap(5, 2) }, false},
+		{"entries not from snap+1", func(c *Config) {
+			c.HardState = pb.HardState{Term: 2, Commit: 5}
+			c.Snapshot = snap(5, 2)
+			c.Entries = []Entry{{Term: 2, Index: 5}}
+		}, false},
+		{"entries start at 1 with snap", func(c *Config) {
+			c.HardState = pb.HardState{Term: 2, Commit: 5}
+			c.Snapshot = snap(5, 2)
+			c.Entries = []Entry{{Term: 2, Index: 1}}
+		}, false},
+		{"first entry term below snap", func(c *Config) {
+			c.HardState = pb.HardState{Term: 3, Commit: 5}
+			c.Snapshot = snap(5, 2)
+			c.Entries = []Entry{{Term: 1, Index: 6}}
+		}, false},
+		{"commit beyond last", func(c *Config) {
+			c.HardState = pb.HardState{Term: 2, Commit: 7}
+			c.Snapshot = snap(5, 2)
+			c.Entries = []Entry{{Term: 2, Index: 6}}
+		}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := baseConfig()
+			tc.mod(&c)
+			_, err := NewNode(c)
+			if (err == nil) != tc.ok {
+				t.Fatalf("err = %v, want ok=%v", err, tc.ok)
+			}
+		})
+	}
+}
+
+func TestRestoreFromSnapshotReplaysAfterSnapIndex(t *testing.T) {
+	c := baseConfig()
+	c.HardState = pb.HardState{Term: 2, Vote: 3, Commit: 7}
+	c.Snapshot = &Snapshot{Metadata: pb.SnapshotMetadata{Index: 5, Term: 1}, Data: []byte("d")}
+	c.Entries = []Entry{{Term: 1, Index: 6, Data: []byte("a")}, {Term: 2, Index: 7}, {Term: 2, Index: 8}}
+	n := mustNode(t, c).(*node)
+	if n.snap != c.Snapshot.Metadata || n.prevSnap != n.snap || n.applied != 5 || n.stabled != 8 ||
+		n.lastIndex() != 8 || n.term(5) != 1 || n.term(4) != 0 {
+		t.Fatalf("state: snap=%+v prev=%+v applied=%d stabled=%d last=%d", n.snap, n.prevSnap, n.applied, n.stabled, n.lastIndex())
+	}
+	r := n.Ready()
+	if r.Snapshot != nil || !pb.IsEmptyHardState(r.HardState) || len(r.Entries) != 0 || len(r.Messages) != 0 {
+		t.Fatalf("restored node re-emitted persisted state: %+v", r)
+	}
+	if !reflect.DeepEqual(r.Committed, c.Entries[:2]) {
+		t.Fatalf("Committed = %+v, want 6..7 replayed (K11)", r.Committed)
+	}
+	n.Advance(r)
+	if r := n.Ready(); !r.IsEmpty() {
+		t.Fatalf("replay repeated: %+v", r)
+	}
+	if string(n.snapData) != "d" {
+		t.Fatalf("snapData = %q", n.snapData)
+	}
+}
