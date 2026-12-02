@@ -29,10 +29,12 @@ type Node interface {
 	Ready() Ready                                     // dışarı çıkacak her şey
 	Advance(Ready)                                    // "bunları işledim" onayı
 	Status() Status                                   // gözlem: yan etkisiz
+	Compact(index uint64, data []byte) error          // yerel log kırpma (K22)
 }
 
-// Ready dışarı çıkacak işleri taşır. Sürücü sırası: HardState+Entries diske,
-// SONRA Messages gönder, Committed uygula, Advance.
+// Ready dışarı çıkacak işleri taşır. Sürücü sırası: Save(HardState, Snapshot,
+// Entries) TEK çağrı, SONRA Messages gönder, Snapshot varsa durum makinesine yükle,
+// Committed uygula (hep > Snapshot.Index), Advance.
 type Ready struct {
 	HardState HardState    // term, vote, commit -> önce diske
 	Entries   []Entry      // diske yazılacak yeni girdiler

@@ -11,6 +11,8 @@ type node struct {
 	prevHS                            pb.HardState // son Advance edilen (diskte olduğu bilinen)
 	msgs                              []pb.Message
 	snap                              pb.SnapshotMetadata // kırpılmış önek ucu (K23)
+	prevSnap                          pb.SnapshotMetadata // son Advance edilen snapshot
+	snapData                          []byte              // snap'in durum makinesi özeti (kopya)
 	log                               []Entry             // log[k].Index == snap.Index+1+k
 	stabled                           uint64              // diske yazıldığı bilinen ilk stabled girdi
 	applied                           uint64              // Ready ile uygulanmak üzere verilip onaylanan
@@ -78,6 +80,9 @@ func (n *node) Ready() Ready {
 	if n.hs != n.prevHS {
 		r.HardState = n.hs
 	}
+	if n.snap != n.prevSnap {
+		r.Snapshot = &Snapshot{Metadata: n.snap, Data: append([]byte(nil), n.snapData...)}
+	}
 	r.Entries = cloneEntries(n.log[n.stabled-n.snap.Index:])
 	if len(n.msgs) > 0 {
 		r.Messages = append([]pb.Message(nil), n.msgs...)
@@ -90,9 +95,14 @@ func (n *node) Ready() Ready {
 // Eski/çift/fazla Ready panic eder. Girdiler yalnız hâlâ aynı (index, term) ise
 // stabled'a sayılır (arada kesilip değiştirilmişse değil, K10).
 func (n *node) Advance(r Ready) {
-	if r.gen != n.advGen || r.Snapshot != nil || len(r.Messages) > len(n.msgs) ||
+	if r.gen != n.advGen || len(r.Messages) > len(n.msgs) ||
 		uint64(len(r.Committed)) > n.hs.Commit-n.applied {
 		panic("raft: Advance with stale Ready")
+	}
+	if r.Snapshot != nil {
+		n.prevSnap = r.Snapshot.Metadata
+		n.applied = max(n.applied, r.Snapshot.Metadata.Index)
+		n.stabled = max(n.stabled, r.Snapshot.Metadata.Index)
 	}
 	if !pb.IsEmptyHardState(r.HardState) {
 		n.prevHS = r.HardState
