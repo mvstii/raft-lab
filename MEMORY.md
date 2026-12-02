@@ -17,5 +17,7 @@ Bu dosya oturumlar arasında öğrenilen mimari kararları, çözülen kritik bu
 - KURAL (harness): `aegis-test-runner` Bash izin listesi `.claude/agents/aegis-test-runner.md` kancasındaki argümanlardır; yeni dil/araç (Go: `go gofmt`) eklenince oraya da eklenir (2026-11-30, yeni oturumda geçerli).
 - KARAR (H3 log invariant'ları): Denetim diske (memDisk) Save sonrası yapılır; LogMatching önek zincir hash'iyle (chain) yalnız firstNew..son karşılaştırılır (Save soneki kestiği için yeterli); committedAt = commit'i ilk kalıcılaştıran düğümün term'i. İş yükü ayrı `workStream` PCG akışıyla; yeni rastgelelik kaynağı = yeni akış, mevcut akıştan çekme yok.
 
+- KURAL (H5 snapshot): Snapshot boyut/biçim sınırı (64 MiB, Index/Term ikisi birden sıfır-değil) tek yerde değil tüm yolda uygulanır: Compact + wellFormedSnap + Store.Save + Load; yalnız Save'de olursa raft belleği kırpılıp Save hata verir ve düğüm kalıcı takılır, Save'in kabul edip NewNode'un reddettiği veri diski açılmaz kılar (H5 denetimi 2026-12-02).
+
 ## Aşama Durumu
 - Kurulum yapıldı. 2026-11-30: aktif iş = 1. hafta (`SPEC.md`); durum tablosu `PROJE.md`.
