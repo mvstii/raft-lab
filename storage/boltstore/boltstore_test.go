@@ -232,7 +232,11 @@ func TestLoadH4FileNoSnapBucket(t *testing.T) {
 
 func TestCorruptSnapMetaRejected(t *testing.T) {
 	cases := map[string]func(tx *bolt.Tx) error{
-		"short snap meta":      snapPut([]byte{1, 2}, nil),
+		"short snap meta": snapPut([]byte{1, 2}, nil),
+		"meta without data": func(tx *bolt.Tx) error {
+			return tx.Bucket(bucketSnap).Put(keySnapMeta, snapMeta(0, 0))
+		},
+		"data too large":       snapPut(snapMeta(0, 0), make([]byte, pb.MaxSnapshotData+1)),
 		"first key not snap+1": snapPut(snapMeta(2, 5), nil), // girdiler 1,2 duruyor; 3 beklenir
 		"first entry term low": snapPut(snapMeta(0, 9), nil), // ilk girdi term 5 < 9
 		"commit below snap": func(tx *bolt.Tx) error {

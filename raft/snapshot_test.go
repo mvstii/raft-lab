@@ -126,3 +126,16 @@ func TestAdvanceWithSnapshotStaleStillPanics(t *testing.T) {
 	}()
 	n.Advance(r)
 }
+
+func TestCompactTooLarge(t *testing.T) {
+	n := appliedNode(t)
+	if err := n.Compact(3, make([]byte, pb.MaxSnapshotData+1)); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("Compact too large: %v", err)
+	}
+	if n.snap.Index != 0 || len(n.log) != 5 {
+		t.Fatalf("state changed after rejected Compact: snap=%+v len=%d", n.snap, len(n.log))
+	}
+	if err := n.Compact(3, make([]byte, pb.MaxSnapshotData)); err != nil {
+		t.Fatalf("Compact at limit: %v", err)
+	}
+}

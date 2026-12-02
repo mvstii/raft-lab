@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"hash/fnv"
@@ -36,12 +37,21 @@ func (d *memDisk) Save(hs pb.HardState, snap *pb.Snapshot, ents []pb.Entry) erro
 	drop := false // snapshot tüm girdileri siler
 	if snap != nil {
 		m := snap.Metadata
+		if (m.Index == 0) != (m.Term == 0) {
+			return errors.New("sim: disk: snapshot index and term must be both zero or both nonzero")
+		}
+		if len(snap.Data) > pb.MaxSnapshotData {
+			return errors.New("sim: disk: snapshot too large")
+		}
 		switch {
 		case m.Index < base:
 			return errors.New("sim: disk: snapshot older than current")
 		case m.Index == base:
 			if m.Term != baseTerm {
 				return errors.New("sim: disk: snapshot term mismatch at current index")
+			}
+			if !bytes.Equal(snap.Data, d.snap.Data) {
+				return errors.New("sim: disk: snapshot data differs at current index")
 			}
 		default:
 			install = true

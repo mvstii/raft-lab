@@ -214,6 +214,7 @@ func TestMalformedSnapIgnored(t *testing.T) {
 		"term zero":    func(m *pb.Message) { m.Snapshot.Metadata.Term = 0 },
 		"term above m": func(m *pb.Message) { m.Snapshot.Metadata.Term = 3 },
 		"both zero":    func(m *pb.Message) { m.Snapshot.Metadata = pb.SnapshotMetadata{} },
+		"too large":    func(m *pb.Message) { m.Snapshot.Data = make([]byte, pb.MaxSnapshotData+1) },
 	}
 	for name, mod := range mods {
 		t.Run(name, func(t *testing.T) {

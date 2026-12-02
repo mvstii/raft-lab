@@ -60,6 +60,9 @@ type SnapshotMetadata struct {
 	Index, Term uint64
 }
 
+// MaxSnapshotData Snapshot.Data üst sınırı (bayt); çekirdek, depolar ve sim aynı sınırı paylaşır.
+const MaxSnapshotData = 64 << 20
+
 // Snapshot anlık görüntü.
 type Snapshot struct {
 	Metadata SnapshotMetadata

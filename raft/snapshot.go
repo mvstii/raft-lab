@@ -10,6 +10,7 @@ import (
 var (
 	ErrCompacted   = errors.New("raft: index already compacted")
 	ErrUnavailable = errors.New("raft: index beyond applied/stabled")
+	ErrTooLarge    = errors.New("raft: snapshot data exceeds MaxSnapshotData")
 )
 
 // Compact bellek logunu index'e kadar (dahil) kırpar ve (index, term(index), data)
@@ -22,6 +23,9 @@ func (n *node) Compact(index uint64, data []byte) error {
 	if index > min(n.applied, n.stabled) {
 		return ErrUnavailable
 	}
+	if len(data) > pb.MaxSnapshotData {
+		return ErrTooLarge
+	}
 	meta := pb.SnapshotMetadata{Index: index, Term: n.term(index)}
 	n.log = append([]Entry(nil), n.log[index-n.snap.Index:]...)
 	n.snap = meta
@@ -29,10 +33,10 @@ func (n *node) Compact(index uint64, data []byte) error {
 	return nil
 }
 
-// wellFormedSnap nil, sıfır Index/Term veya mesaj term'inden büyük snapshot term'ini eler.
+// wellFormedSnap nil, sıfır Index/Term, mesaj term'inden büyük snapshot term'i veya MaxSnapshotData'yı aşan veriyi eler.
 func wellFormedSnap(m pb.Message) bool {
 	s := m.Snapshot
-	return s != nil && s.Metadata.Index != 0 && s.Metadata.Term != 0 && s.Metadata.Term <= m.Term
+	return s != nil && s.Metadata.Index != 0 && s.Metadata.Term != 0 && s.Metadata.Term <= m.Term && len(s.Data) <= pb.MaxSnapshotData
 }
 
 // handleSnapshot takipçi tarafı (K24). m.Term == n.hs.Term varsayılır. Bozuk mesaj

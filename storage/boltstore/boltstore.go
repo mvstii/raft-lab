@@ -34,7 +34,7 @@ const (
 	// maxEntryData tek girdi verisi üst sınırı (bozuk dosyada bellek patlamasına karşı).
 	maxEntryData = 16 << 20
 	// maxSnapData snapshot verisi üst sınırı (tek işlemde yazılır).
-	maxSnapData = 64 << 20
+	maxSnapData = pb.MaxSnapshotData
 	openTimeout = time.Second
 )
 
@@ -84,12 +84,19 @@ func readSnapMeta(sb *bolt.Bucket) (pb.SnapshotMetadata, error) {
 	if sb == nil {
 		return pb.SnapshotMetadata{}, nil
 	}
+	hasKey := func(key []byte) bool { k, _ := sb.Cursor().Seek(key); return bytes.Equal(k, key) }
 	v := sb.Get(keySnapMeta)
 	if v == nil {
-		if sb.Get(keySnapData) != nil {
+		if hasKey(keySnapData) {
 			return pb.SnapshotMetadata{}, errors.New("boltstore: snapshot data without meta")
 		}
 		return pb.SnapshotMetadata{}, nil
+	}
+	if !hasKey(keySnapData) {
+		return pb.SnapshotMetadata{}, errors.New("boltstore: snapshot meta without data")
+	}
+	if d := sb.Get(keySnapData); len(d) > maxSnapData {
+		return pb.SnapshotMetadata{}, fmt.Errorf("boltstore: snapshot data too large (%d)", len(d))
 	}
 	if len(v) != snapLen {
 		return pb.SnapshotMetadata{}, fmt.Errorf("boltstore: corrupt snapshot meta (len %d)", len(v))
@@ -131,6 +138,12 @@ func (s *Store) Save(hs pb.HardState, snap *pb.Snapshot, ents []pb.Entry) error 
 		install, drop := false, false
 		if snap != nil {
 			m := snap.Metadata
+			if (m.Index == 0) != (m.Term == 0) {
+				return fmt.Errorf("boltstore: snapshot index %d and term %d must be both zero or both nonzero", m.Index, m.Term)
+			}
+			if len(snap.Data) > maxSnapData {
+				return errors.New("boltstore: snapshot too large")
+			}
 			switch {
 			case m.Index < cur.Index:
 				return fmt.Errorf("boltstore: snapshot index %d older than current %d", m.Index, cur.Index)
@@ -138,10 +151,14 @@ func (s *Store) Save(hs pb.HardState, snap *pb.Snapshot, ents []pb.Entry) error 
 				if m.Term != cur.Term {
 					return errors.New("boltstore: snapshot term mismatch at current index")
 				}
-			default:
-				if len(snap.Data) > maxSnapData {
-					return errors.New("boltstore: snapshot too large")
+				var curData []byte
+				if sb != nil {
+					curData = sb.Get(keySnapData)
 				}
+				if !bytes.Equal(snap.Data, curData) {
+					return errors.New("boltstore: snapshot data differs at current index")
+				}
+			default:
 				install, base, baseTerm = true, m.Index, m.Term
 				v := eb.Get(idxKey(m.Index))
 				drop = len(v) < 8 || binary.LittleEndian.Uint64(v) != m.Term

@@ -237,10 +237,42 @@ func RunSnapshot(t *testing.T, newStore func(t *testing.T) (open func() storage.
 		if err := s.Save(pb.HardState{Term: 1, Commit: 3}, sn(3, 1, "S3"), nil); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.Save(pb.HardState{}, sn(3, 1, "OTHER"), nil); err != nil {
+		if err := s.Save(pb.HardState{}, sn(3, 1, "S3"), nil); err != nil {
 			t.Fatalf("equal snapshot: %v", err)
 		}
 		wantState(t, s, pb.HardState{Term: 1, Commit: 3}, 3, 1, "S3", mk(4, 1, "d", "e"))
+	})
+	t.Run("SameIndexDifferentRejected", func(t *testing.T) {
+		s := seeded(t)
+		defer s.Close()
+		if err := s.Save(pb.HardState{Term: 1, Commit: 3}, sn(3, 1, "S3"), nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Save(pb.HardState{}, sn(3, 1, "OTHER"), nil); err == nil {
+			t.Fatal("same index, different data accepted")
+		}
+		if err := s.Save(pb.HardState{}, sn(3, 2, "S3"), nil); err == nil {
+			t.Fatal("same index, different term accepted")
+		}
+		wantState(t, s, pb.HardState{Term: 1, Commit: 3}, 3, 1, "S3", mk(4, 1, "d", "e"))
+	})
+	t.Run("HalfZeroSnapRejected", func(t *testing.T) {
+		for _, c := range []*pb.Snapshot{sn(0, 1, "x"), sn(3, 0, "x")} {
+			s := seeded(t)
+			if err := s.Save(pb.HardState{Term: 1, Commit: 3}, c, nil); err == nil {
+				t.Fatalf("snapshot %+v accepted", c.Metadata)
+			}
+			wantState(t, s, pb.HardState{Term: 1, Commit: 2}, 0, 0, "", mk(1, 1, "a", "b", "c", "d", "e"))
+			s.Close()
+		}
+	})
+	t.Run("OversizeSnapRejected", func(t *testing.T) {
+		s := seeded(t)
+		defer s.Close()
+		if err := s.Save(pb.HardState{Term: 1, Commit: 3}, sn(3, 1, string(make([]byte, pb.MaxSnapshotData+1))), nil); err == nil {
+			t.Fatal("oversize snapshot accepted")
+		}
+		wantState(t, s, pb.HardState{Term: 1, Commit: 2}, 0, 0, "", mk(1, 1, "a", "b", "c", "d", "e"))
 	})
 	t.Run("CommitBelowSnapRejected", func(t *testing.T) {
 		s := seeded(t)
