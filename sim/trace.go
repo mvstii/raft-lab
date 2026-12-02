@@ -25,6 +25,7 @@ const (
 	KindHeal      = "heal"
 	KindViolation = "violation"
 	KindPropose   = "propose"
+	KindSnapshot  = "snapshot"
 )
 
 // Event bir iz satırıdır. Alan sırası bayt çıktısını belirler. Tohum, zaman

@@ -29,10 +29,12 @@ type Node interface {
 	Ready() Ready                                     // dışarı çıkacak her şey
 	Advance(Ready)                                    // "bunları işledim" onayı
 	Status() Status                                   // gözlem: yan etkisiz
+	Compact(index uint64, data []byte) error          // yerel log kırpma (K22)
 }
 
-// Ready dışarı çıkacak işleri taşır. Sürücü sırası: HardState+Entries diske,
-// SONRA Messages gönder, Committed uygula, Advance.
+// Ready dışarı çıkacak işleri taşır. Sürücü sırası: Save(HardState, Snapshot,
+// Entries) TEK çağrı, SONRA Messages gönder, Snapshot varsa durum makinesine yükle,
+// Committed uygula (hep > Snapshot.Index), Advance.
 type Ready struct {
 	HardState HardState    // term, vote, commit -> önce diske
 	Entries   []Entry      // diske yazılacak yeni girdiler
@@ -56,8 +58,10 @@ type Config struct {
 	Peers                       []uint64 // kendisi dahil, tekrarsız
 	ElectionTick, HeartbeatTick int
 	HardState                   HardState
-	Entries                     []Entry
-	Rand                        Rand // seçim zaman aşımı rastgeleliği; nil olamaz
+	Entries                     []Entry   // Snapshot.Index+1'den ardışık
+	Snapshot                    *Snapshot // nil veya sıfır üst veri: anlık görüntü yok (K28)
+	Bugs                        Bugs      // hata bayrakları (K30); 0 = doğru Raft
+	Rand                        Rand      // seçim zaman aşımı rastgeleliği; nil olamaz
 }
 
 // NewNode yapılandırmayı doğrular ve düğümü kurar. Peers kopyalanıp sıralanır.
@@ -94,10 +98,21 @@ func NewNode(c Config) (Node, error) {
 	if c.HardState.Vote != 0 && !hasPeer(peers, c.HardState.Vote) {
 		return nil, errors.New("raft: config: Vote is not a peer")
 	}
-	var prevTerm uint64
+	var snap Snapshot
+	if c.Snapshot != nil {
+		snap = Snapshot{Metadata: c.Snapshot.Metadata, Data: append([]byte(nil), c.Snapshot.Data...)}
+	}
+	sm := snap.Metadata
+	if (sm.Index == 0) != (sm.Term == 0) {
+		return nil, errors.New("raft: config: snapshot Index and Term must both be set or both zero")
+	}
+	if sm.Term > c.HardState.Term {
+		return nil, errors.New("raft: config: snapshot term exceeds HardState.Term")
+	}
+	prevTerm := sm.Term
 	for i, e := range c.Entries {
-		if e.Index != uint64(i)+1 {
-			return nil, errors.New("raft: config: entries must be consecutive from index 1")
+		if e.Index != sm.Index+uint64(i)+1 {
+			return nil, errors.New("raft: config: entries must be consecutive from snapshot index+1")
 		}
 		if e.Term < prevTerm {
 			return nil, errors.New("raft: config: entry terms must not decrease")
@@ -107,18 +122,26 @@ func NewNode(c Config) (Node, error) {
 		}
 		prevTerm = e.Term
 	}
-	if c.HardState.Commit > uint64(len(c.Entries)) {
+	if c.HardState.Commit < sm.Index {
+		return nil, errors.New("raft: config: Commit below snapshot index")
+	}
+	if c.HardState.Commit > sm.Index+uint64(len(c.Entries)) {
 		return nil, errors.New("raft: config: Commit beyond last entry")
 	}
 	nd := &node{
 		log:           append([]Entry(nil), c.Entries...),
-		stabled:       uint64(len(c.Entries)),
+		snap:          sm,
+		prevSnap:      sm,
+		snapData:      snap.Data,
+		stabled:       sm.Index + uint64(len(c.Entries)),
+		applied:       sm.Index,
 		id:            c.ID,
 		peers:         peers,
 		hs:            c.HardState,
 		prevHS:        c.HardState,
 		advGen:        1,
 		rand:          c.Rand,
+		bugs:          c.Bugs,
 		electionTick:  c.ElectionTick,
 		heartbeatTick: c.HeartbeatTick,
 	}

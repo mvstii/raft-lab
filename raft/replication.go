@@ -50,7 +50,7 @@ func (n *node) maybeCommit() bool {
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
 	q := len(n.peers)/2 + 1
 	mci := sorted[len(sorted)-q]
-	if mci > n.hs.Commit && n.term(mci) == n.hs.Term {
+	if mci > n.hs.Commit && (n.term(mci) == n.hs.Term || n.bugs.Has(BugCommitOldTerm)) {
 		n.hs.Commit = mci
 		return true
 	}
@@ -71,13 +71,20 @@ func (n *node) bcastAppend() {
 // sendAppend peer i'ye next[i]'den başlayan en çok 64 girdiyi prev denetimiyle yollar.
 func (n *node) sendAppend(i int) {
 	prev := n.next[i] - 1
+	if prev < n.snap.Index { // gereken önek kırpılmış: parçasız snapshot (K24)
+		n.msgs = append(n.msgs, pb.Message{Type: pb.MsgSnap, From: n.id, To: n.peers[i], Term: n.hs.Term,
+			Index: n.snap.Index, Commit: n.hs.Commit,
+			Snapshot: &Snapshot{Metadata: n.snap, Data: append([]byte(nil), n.snapData...)}})
+		n.next[i] = n.snap.Index + 1 // iyimser; yanıt gelmezse kalp atışı geri sarar
+		return
+	}
 	var es []Entry
 	if last := n.lastIndex(); n.next[i] <= last {
 		hi := last
 		if hi-prev > maxAppBatch {
 			hi = prev + maxAppBatch
 		}
-		es = append(es, n.log[prev:hi]...)
+		es = append(es, n.log[prev-n.snap.Index:hi-n.snap.Index]...)
 	}
 	n.msgs = append(n.msgs, pb.Message{Type: pb.MsgApp, From: n.id, To: n.peers[i], Term: n.hs.Term,
 		LogTerm: n.term(prev), Index: prev, Entries: es, Commit: n.hs.Commit})
@@ -100,6 +107,11 @@ func (n *node) handleAppend(m pb.Message) {
 		n.resetElectionTimer()
 	}
 	resp := pb.Message{Type: pb.MsgAppResp, From: n.id, To: m.From, Term: n.hs.Term}
+	if m.Index < n.snap.Index { // önek zaten snapshot'ta: başarı, ack = commit (K25)
+		resp.Index = n.hs.Commit
+		n.msgs = append(n.msgs, resp)
+		return
+	}
 	if !n.matchTerm(m.Index, m.LogTerm) {
 		resp.Reject, resp.Index = true, m.Index
 		if m.Index > n.lastIndex() {
@@ -159,7 +171,7 @@ func (n *node) handleAppendResp(m pb.Message) {
 	}
 	nn := m.RejectHint
 	if m.LogTerm != 0 {
-		for j := n.lastIndex(); j >= 1; j-- {
+		for j := n.lastIndex(); j > n.snap.Index; j-- {
 			if n.term(j) == m.LogTerm {
 				nn = j + 1
 				break

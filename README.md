@@ -72,6 +72,20 @@ etrafına giydirilen bir kabuktur.
 
 <!-- Her Cumartesi 3 cümle. En yeni üstte. -->
 
+### Hafta 5
+<!-- TASLAK: kendi cümlelerinle düzenle. -->
+- Log artık snapshot'tan sonra kırpılıyor; geride kalan takipçiye lider tek mesajlık InstallSnapshot yolluyor, kopya/eski snapshot'lar commit'i geri götürmüyor.
+- Snapshot'ı da diske "göndermeden önce" yazıyorum; SnapChaos'ta 1000 tohum, tohum başına ortalama ~15 InstallSnapshot ile 0 invariant ihlali; commit gecikmesi p50/p99 = 22/253 ms.
+- Beş bug bayrağı simülatörün invariant'larını sınıyor: dördü ilk tohumda yakalandı; `commit-old-term` hiç yakalanmadı çünkü lider no-op'u ve "ack = ekleme sonu" birlikte Şekil 8 durumunu rastgele hatalarla erişilemez kılıyor (çekirdek testi yakalıyor).
+
+| bayrak | ilk tohum | invariant | yalnız-güvenlik invariant |
+|---|---|---|---|
+| commit-old-term | — | — | — |
+| vote-not-persisted | 1 | PersistBeforeSend | — |
+| vote-no-uptodate | 1 | LeaderCompleteness | LeaderCompleteness |
+| stale-snapshot | 1 | CommitMonotonic | SnapshotConsistency |
+| snap-index-shift | 1 | PersistBeforeSend | — |
+
 ### Hafta 4
 <!-- TASLAK: kendi cümlelerinle düzenle; 30 sn görüntüleyici kaydı eklenecek. -->
 - Kalıcılığı çökme anına göre sınamak için düğümü Ready'nin ortasında (diske yazmadan önce, yazdıktan sonra, mesajların bir kısmını gönderdikten sonra) öldüren bir hata ekledim; 1000 tohumda 0 ihlal.

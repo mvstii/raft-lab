@@ -167,3 +167,38 @@ func TestFaultConfigMidEnables(t *testing.T) {
 		}
 	}
 }
+
+func TestHuntUnknownBugExits2(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := run([]string{"-hunt", "5", "-bug", "yok"}, &out, &errb); code != 2 {
+		t.Fatalf("exit %d, want 2", code)
+	}
+	if code := run([]string{"-hunt", "-1", "-bug", "all"}, &out, &errb); code != 2 {
+		t.Fatalf("hunt=-1: exit %d, want 2", code)
+	}
+}
+
+func TestHuntTableDeterministic(t *testing.T) {
+	var a, b, e bytes.Buffer
+	args := []string{"-hunt", "3", "-bug", "vote-not-persisted", "-safety-only"}
+	if code := run(args, &a, &e); code != 0 {
+		t.Fatalf("exit %d: %s", code, e.String())
+	}
+	if code := run(args, &b, &e); code != 0 || a.String() != b.String() {
+		t.Fatalf("farklı çıktı:\n%s\n%s", a.String(), b.String())
+	}
+	if !regexp.MustCompile(`(?m)^\| vote-not-persisted \| `).MatchString(a.String()) || !bytes.HasPrefix(a.Bytes(), []byte("| bayrak | config |")) {
+		t.Fatalf("tablo:\n%s", a.String())
+	}
+}
+
+func TestHuntAllRowsInFixedOrder(t *testing.T) {
+	var out, e bytes.Buffer
+	if code := run([]string{"-hunt", "1", "-bug", "all"}, &out, &e); code != 0 {
+		t.Fatalf("exit %d: %s", code, e.String())
+	}
+	lines := bytes.Split(bytes.TrimSpace(out.Bytes()), []byte("\n"))
+	if len(lines) != 2+5 {
+		t.Fatalf("satır sayısı %d:\n%s", len(lines), out.String())
+	}
+}

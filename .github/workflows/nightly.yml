@@ -1,0 +1,97 @@
+name: nightly
+
+on:
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+    inputs:
+      seeds:
+        description: 'parça başına tohum sayısı (1-5 haneli sayı)'
+        required: false
+        default: '2500'
+
+permissions:
+  contents: read
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    env:
+      INPUT_SEEDS: ${{ github.event.inputs.seeds }}
+      SHARD: ${{ matrix.shard }}
+      NIGHTLY_OUT: ${{ github.workspace }}/nightly-out
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: tohum sayısını doğrula
+        run: |
+          SEEDS="${INPUT_SEEDS:-2500}"
+          if ! [[ "$SEEDS" =~ ^[0-9]{1,5}$ ]] || [ "$SEEDS" -lt 1 ]; then
+            echo "geçersiz seeds" >&2
+            exit 1
+          fi
+          echo "SEEDS=$SEEDS" >> "$GITHUB_ENV"
+      - name: gecelik tarama (Chaos, Figure8, PersistCrash, SnapChaos)
+        run: |
+          mkdir -p "$NIGHTLY_OUT"
+          go test ./sim -run 'TestNightly$' -nightly \
+            -seed-from=$((SHARD * SEEDS + 1)) -seeds="$SEEDS" -timeout 150m
+      - name: artifact (ihlalde)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nightly-fail-shard-${{ matrix.shard }}
+          path: nightly-out/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  hunt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: hata avı tablosu (kayma = gerileme sinyali, başarısızlık değil)
+        run: |
+          go build -o bin/raftsim ./cmd/raftsim
+          {
+            echo '## raftsim -hunt 10000 -bug all'
+            ./bin/raftsim -hunt 10000 -bug all
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  issue:
+    needs: sweep
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: issue aç veya yorum ekle
+        run: |
+          DAY="$(date -u +%F)"
+          TITLE="nightly: ihlal $DAY"
+          BODY="Gecelik tarama ihlal buldu (tohum/invariant: artifact fail.txt, 14 gün). Koşu: $RUN_URL"
+          N="$(gh issue list --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number')"
+          if [ -n "$N" ]; then
+            gh issue comment "$N" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY"
+          fi

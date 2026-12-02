@@ -190,16 +190,34 @@ func commitLatencies(evs []Event) []int64 {
 	return out
 }
 
-// runLogSafety, izlerde görülen mid-drain kill notu ("mid=") sayısını döner.
-func runLogSafety(t *testing.T, name string, mk func(uint64) Config) (mids int) {
+// logSafetyStats runLogSafety özeti: mid-drain kill notu ("mid=") sayısı, InstallSnapshot
+// (KindSnapshot Note=install) toplamı ve tohum başına en az kurulum.
+type logSafetyStats struct{ mids, installs, minInstalls int }
+
+func countInstalls(evs []Event) (n int) {
+	for _, e := range evs {
+		if e.Kind == KindSnapshot && e.Note == "install" {
+			n++
+		}
+	}
+	return n
+}
+
+func runLogSafety(t *testing.T, name string, mk func(uint64) Config) (st logSafetyStats) {
 	t.Parallel()
+	st.minInstalls = -1
 	var lat []int64
 	for seed := uint64(1); seed <= uint64(*seeds); seed++ {
 		var buf bytes.Buffer
 		if _, err := Run(mk(seed), &buf); err != nil {
 			t.Fatalf("%s seed %d: %v", name, seed, err)
 		}
-		mids += bytes.Count(buf.Bytes(), []byte("mid="))
+		st.mids += bytes.Count(buf.Bytes(), []byte("mid="))
+		inst := countInstalls(parseKinds(t, buf.Bytes(), KindSnapshot))
+		st.installs += inst
+		if st.minInstalls < 0 || inst < st.minInstalls {
+			st.minInstalls = inst
+		}
 		l := commitLatencies(parseKinds(t, buf.Bytes(), KindPropose, KindApply, KindKill))
 		if len(l) == 0 {
 			t.Fatalf("%s seed %d: no committed proposals observed", name, seed)
@@ -214,10 +232,19 @@ func runLogSafety(t *testing.T, name string, mk func(uint64) Config) (mids int) 
 	if p99 := percentile(lat, 99); p99 > 1000 {
 		t.Fatalf("%s: commit latency p99 %d ms > 1000", name, p99)
 	}
-	return mids
+	return st
 }
 
 func TestLogSafetyChaosSeeds(t *testing.T) { runLogSafety(t, "chaos", ChaosConfig) }
+
+// SnapChaos (K21): her tohumda en az bir InstallSnapshot kurulur (V2).
+func TestSnapChaosSeeds(t *testing.T) {
+	st := runLogSafety(t, "snapchaos", SnapChaosConfig)
+	t.Logf("snapchaos installs: total=%d min/seed=%d (seeds=%d)", st.installs, st.minInstalls, *seeds)
+	if st.minInstalls < 1 {
+		t.Fatalf("snapchaos: a seed had %d InstallSnapshot, want >=1", st.minInstalls)
+	}
+}
 
 func TestFigure8ChaosSeeds(t *testing.T) { runLogSafety(t, "figure8", Figure8Config) }
 

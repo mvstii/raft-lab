@@ -14,6 +14,12 @@ import (
 
 var seeds = flag.Int("seeds", 20, "kaç tohum denenecek (1..seeds)")
 
+// Gecelik koşu bayrakları (TestNightly; -nightly yoksa atlanır).
+var (
+	nightly  = flag.Bool("nightly", false, "TestNightly gecelik taramayı çalıştırır")
+	seedFrom = flag.Uint64("seed-from", 1, "TestNightly ilk tohum (seeds adet ardışık)")
+)
+
 func parseTrace(t *testing.T, b []byte) []Event {
 	t.Helper()
 	var evs []Event
@@ -337,7 +343,9 @@ func (f *fakeNode) Step(m pb.Message) error {
 	}
 	return nil
 }
-func (f *fakeNode) Tick() {}
+func (f *fakeNode) Tick()                        {}
+func (f *fakeNode) Compact(uint64, []byte) error { return raft.ErrUnavailable }
+
 func (f *fakeNode) Status() raft.Status {
 	return raft.Status{ID: f.id, Term: f.hs.Term, Vote: f.hs.Vote}
 }
