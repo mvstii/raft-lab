@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mvstii/raft-lab/kv"
 	"github.com/mvstii/raft-lab/raft"
 	pb "github.com/mvstii/raft-lab/raft/raftpb"
 )
@@ -104,6 +105,45 @@ func TestHuntFindsAll(t *testing.T) {
 			}
 			t.Logf("%s: %+v", b.Name, r)
 		})
+	}
+}
+
+// Birleşik tablo: raft bayrakları (sıra korunur) + KV bayrakları; ad tekil.
+func TestHuntBugsUnifiedTable(t *testing.T) {
+	bs := HuntBugs()
+	if len(bs) != len(raft.BugNames)+len(kv.BugNames) {
+		t.Fatalf("len=%d", len(bs))
+	}
+	seen := map[string]bool{}
+	for i, b := range bs {
+		if seen[b.Name] || (b.Raft == 0) == (b.KV == 0) {
+			t.Fatalf("bad entry %+v", b)
+		}
+		seen[b.Name] = true
+		if i < len(raft.BugNames) && b.Name != raft.BugNames[i].Name {
+			t.Fatalf("raft sırası bozuk: %d %s", i, b.Name)
+		}
+	}
+	if b, ok := HuntBugByName("kv-local-read"); !ok || b.KV != kv.BugLocalRead {
+		t.Fatal("kv-local-read yok")
+	}
+	if _, ok := HuntBugByName("vote-no-uptodate"); !ok {
+		t.Fatal("raft bayrağı yok")
+	}
+}
+
+// KV bayrakları KVChaos'ta avlanır; beklenen yakalayan invariant (SPEC bayrak tablosu).
+func TestHuntKVBugs(t *testing.T) {
+	r := HuntBug(HuntBugDef{Name: "kv-local-read", KV: kv.BugLocalRead}, 100, false)
+	if !r.Found || r.Config != "KVChaos" || r.Invariant != "Linearizability" {
+		t.Fatalf("kv-local-read: %+v", r)
+	}
+	r = HuntBug(HuntBugDef{Name: "kv-no-dedup", KV: kv.BugNoDedup}, 100, false)
+	if !r.Found || r.Config != "KVChaos" || r.Invariant != "DedupOnce" {
+		t.Fatalf("kv-no-dedup: %+v", r)
+	}
+	if r.Err != "" {
+		t.Fatalf("hata: %s", r.Err)
 	}
 }
 

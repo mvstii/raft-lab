@@ -144,6 +144,15 @@ func (s *Sim) kvAttempt(c *kvClient) error {
 	}
 	c.last = id
 	s.emit(Event{Node: id, Kind: KindKVCall, Note: note})
+	if s.cfg.KVBugs&kv.BugLocalRead != 0 && c.op == kv.OpGet && s.nodes[id-1].Status().State == raft.StateLeader {
+		// HATA (kv-local-read): lider sanan düğüm Get'i log'a yazmadan yerel durumdan yanıtlar.
+		// Bölünmedeki eski lider eski değer döner (K34 ihlali). Yanıt gecikmesi kvRng'den (yalnız bayrak açıkken).
+		n := s.cfg.Net
+		at := s.now + s.randRange(s.kvRng, n.MinDelayMs, n.MaxDelayMs)
+		val := slices.Clone(s.sm[id-1].store.Peek([]byte(c.key)))
+		s.push(event{at: at, kind: evKVRet, rep: &kvReply{client: c.id, seq: c.seq, node: id, val: val}})
+		return nil
+	}
 	idx, term, ok := s.nodes[id-1].Propose(c.cmd)
 	if !ok {
 		s.emit(Event{Node: id, Kind: KindKVFail, Note: c.note(len(c.val)) + " reject"})

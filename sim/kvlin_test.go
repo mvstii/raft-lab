@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"bytes"
 	"errors"
 	"strings"
 	"testing"
@@ -100,6 +101,29 @@ func TestLinearizabilityUnknownIsError(t *testing.T) {
 	}
 	if linResultErr(porcupine.Ok, 7) != nil {
 		t.Fatal("Ok hata verdi")
+	}
+}
+
+// kvLocalReadSeed: kv-local-read'in KVChaos'ta Linearizability ihlali ürettiği ilk tohum
+// (300 tohumda 33 isabet; ilk: 1, 16, 31, 35, 45).
+const kvLocalReadSeed = uint64(1)
+
+// TestKVLocalReadIllegalEndToEnd: Run içinde Illegal yolu uçtan uca (K39): kv-local-read açıkken
+// Run, tüm koşuyu geçip son aşamada *InvariantError{Linearizability} döner ve iz KindViolation taşır.
+// Sabit tohum kvLocalReadSeed (taramayla bulundu); tohum bulunamazsa test kök nedeni arar, gizlemez.
+func TestKVLocalReadIllegalEndToEnd(t *testing.T) {
+	cfg := KVChaosConfig(kvLocalReadSeed)
+	cfg.KVBugs = kv.BugLocalRead
+	var buf bytes.Buffer
+	_, err := Run(cfg, &buf)
+	wantInvariant(t, err, "Linearizability")
+	v := parseKinds(t, buf.Bytes(), KindViolation)
+	if len(v) != 1 || !strings.HasPrefix(v[0].Note, "Linearizability:") {
+		t.Fatalf("violation olayları: %+v", v)
+	}
+	// Bayraksız aynı tohum doğrusal.
+	if _, err := Run(KVChaosConfig(kvLocalReadSeed), nil); err != nil {
+		t.Fatalf("bayraksız: %v", err)
 	}
 }
 

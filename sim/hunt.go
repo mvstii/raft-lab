@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mvstii/raft-lab/kv"
 	"github.com/mvstii/raft-lab/raft"
 )
 
@@ -35,11 +36,63 @@ type HuntResult struct {
 // Hunt bayrağı her config için tohum 1..maxSeeds sırayla koşar; ilk *InvariantError'da durur.
 // Panic ve invariant-dışı hata Err'e yazılır. safetyOnly: yalnız güvenlik invariant'ları açık.
 func Hunt(bug raft.Bugs, maxSeeds int, safetyOnly bool) HuntResult {
+	return hunt(HuntConfigs, func(c *Config) { c.Bugs = uint64(bug) }, maxSeeds, safetyOnly)
+}
+
+// KVHuntConfigs KV bayraklarının avlandığı yapılandırmalar (K42).
+var KVHuntConfigs = []struct {
+	Name string
+	Make func(uint64) Config
+}{
+	{"KVChaos", KVChaosConfig},
+}
+
+// HuntBugDef birleşik -bug tablosu satırı (K42): tam olarak biri sıfırdan farklı.
+type HuntBugDef struct {
+	Name string
+	Raft raft.Bugs
+	KV   kv.Bugs
+}
+
+// HuntBugs raft bayrakları (raft.BugNames sırası) ardından KV bayrakları.
+func HuntBugs() []HuntBugDef {
+	var out []HuntBugDef
+	for _, b := range raft.BugNames {
+		out = append(out, HuntBugDef{Name: b.Name, Raft: b.Bit})
+	}
+	for _, b := range kv.BugNames {
+		out = append(out, HuntBugDef{Name: b.Name, KV: b.Bug})
+	}
+	return out
+}
+
+// HuntBugByName birleşik tabloda ada göre arar.
+func HuntBugByName(name string) (HuntBugDef, bool) {
+	for _, b := range HuntBugs() {
+		if b.Name == name {
+			return b, true
+		}
+	}
+	return HuntBugDef{}, false
+}
+
+// HuntBug birleşik tablo satırını avlar: raft bayrakları HuntConfigs'te, KV bayrakları KVHuntConfigs'te.
+func HuntBug(b HuntBugDef, maxSeeds int, safetyOnly bool) HuntResult {
+	if b.KV != 0 {
+		return hunt(KVHuntConfigs, func(c *Config) { c.KVBugs = b.KV }, maxSeeds, safetyOnly)
+	}
+	return Hunt(b.Raft, maxSeeds, safetyOnly)
+}
+
+func hunt(cfgs []struct {
+	Name string
+	Make func(uint64) Config
+}, apply func(*Config), maxSeeds int, safetyOnly bool) HuntResult {
 	var res HuntResult
-	for _, hc := range HuntConfigs {
+	for _, hc := range cfgs {
 		for seed := uint64(1); seed <= uint64(maxSeeds); seed++ {
 			cfg := hc.Make(seed)
-			cfg.Bugs = uint64(bug)
+			apply(&cfg)
 			cfg.SafetyOnly = safetyOnly
 			err := runRecover(cfg)
 			if err == nil {

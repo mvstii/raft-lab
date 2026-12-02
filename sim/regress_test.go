@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/mvstii/raft-lab/kv"
 	"github.com/mvstii/raft-lab/raft"
 )
 
@@ -43,6 +44,31 @@ var bugSeeds = []struct {
 	{raft.BugSnapIndexShift, 1, "PersistBeforeSend", false},
 	{raft.BugVoteNoUpToDate, 1, "LeaderCompleteness", true},
 	{raft.BugStaleSnapshot, 1, "SnapshotConsistency", true},
+}
+
+// kvBugSeeds: hunt'ın (KVChaos, 300 tohum) bulduğu KV bayrağı/tohum/invariant üçlüleri (K42).
+var kvBugSeeds = []struct {
+	bug        kv.Bugs
+	seed       uint64
+	invariant  string
+	safetyOnly bool
+}{
+	{kv.BugNoDedup, 1, "DedupOnce", false},
+	{kv.BugNoDedup, 1, "DedupOnce", true},
+	{kv.BugLocalRead, 1, "Linearizability", false},
+	{kv.BugLocalRead, 1, "Linearizability", true},
+}
+
+func TestKVBugSeedsRegress(t *testing.T) {
+	for _, c := range kvBugSeeds {
+		cfg := KVChaosConfig(c.seed)
+		cfg.KVBugs, cfg.SafetyOnly = c.bug, c.safetyOnly
+		_, err := Run(cfg, nil)
+		var ie *InvariantError
+		if !errors.As(err, &ie) || ie.Name != c.invariant {
+			t.Fatalf("kv bug %d seed %d safetyOnly=%v: err=%v, want %s", c.bug, c.seed, c.safetyOnly, err, c.invariant)
+		}
+	}
 }
 
 func TestBugSeedsRegress(t *testing.T) {

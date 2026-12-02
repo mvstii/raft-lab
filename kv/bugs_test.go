@@ -33,6 +33,15 @@ func TestBugNamesTable(t *testing.T) {
 		}
 		seen |= e.Bug
 	}
+	if seen != AllBugs {
+		t.Fatalf("AllBugs %b != %b", AllBugs, seen)
+	}
+	if b, ok := BugByName("kv-local-read"); !ok || b != BugLocalRead {
+		t.Fatal("kv-local-read missing")
+	}
+	if _, ok := BugByName("nope"); ok {
+		t.Fatal("unknown name accepted")
+	}
 	if len(BugNames) == 0 || BugNames[0].Name != "kv-no-dedup" || BugNames[0].Bug != BugNoDedup {
 		t.Fatal("kv-no-dedup missing")
 	}

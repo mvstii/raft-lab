@@ -198,7 +198,22 @@ func TestHuntAllRowsInFixedOrder(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, e.String())
 	}
 	lines := bytes.Split(bytes.TrimSpace(out.Bytes()), []byte("\n"))
-	if len(lines) != 2+5 {
+	if len(lines) != 2+5+2 {
 		t.Fatalf("satır sayısı %d:\n%s", len(lines), out.String())
+	}
+	for _, name := range []string{"kv-no-dedup", "kv-local-read"} {
+		if !bytes.Contains(out.Bytes(), []byte("| "+name+" | ")) {
+			t.Fatalf("%s satırı yok:\n%s", name, out.String())
+		}
+	}
+}
+
+func TestHuntKVBugSelectable(t *testing.T) {
+	var out, e bytes.Buffer
+	if code := run([]string{"-hunt", "100", "-bug", "kv-local-read", "-safety-only"}, &out, &e); code != 0 {
+		t.Fatalf("exit %d: %s", code, e.String())
+	}
+	if !bytes.Contains(out.Bytes(), []byte("| kv-local-read | — | — | — | — | KVChaos |")) || !bytes.Contains(out.Bytes(), []byte("| Linearizability |")) {
+		t.Fatalf("tablo:\n%s", out.String())
 	}
 }

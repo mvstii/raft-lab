@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mvstii/raft-lab/raft"
 	"github.com/mvstii/raft-lab/sim"
 )
 
@@ -131,7 +130,7 @@ func faultConfig(seed uint64, sel map[string]bool) sim.Config {
 
 func bugList() string {
 	var n []string
-	for _, b := range raft.BugNames {
+	for _, b := range sim.HuntBugs() {
 		n = append(n, b.Name)
 	}
 	return strings.Join(n, " | ")
@@ -146,7 +145,7 @@ func runHunt(seeds int, bug string, safetyOnly bool, stdout, stderr io.Writer) i
 		return 2
 	}
 	rows := []sim.HuntRow{}
-	for _, b := range raft.BugNames {
+	for _, b := range sim.HuntBugs() {
 		if bug == "all" || bug == b.Name {
 			rows = append(rows, sim.HuntRow{Bug: b.Name})
 		}
@@ -157,13 +156,13 @@ func runHunt(seeds int, bug string, safetyOnly bool, stdout, stderr io.Writer) i
 	}
 	var wg sync.WaitGroup
 	for i := range rows {
-		bit, _ := raft.BugByName(rows[i].Bug)
+		def, _ := sim.HuntBugByName(rows[i].Bug)
 		if !safetyOnly {
 			wg.Add(1)
-			go func() { defer wg.Done(); rows[i].Full = sim.Hunt(bit, seeds, false) }()
+			go func() { defer wg.Done(); rows[i].Full = sim.HuntBug(def, seeds, false) }()
 		}
 		wg.Add(1)
-		go func() { defer wg.Done(); rows[i].Safety = sim.Hunt(bit, seeds, true) }()
+		go func() { defer wg.Done(); rows[i].Safety = sim.HuntBug(def, seeds, true) }()
 	}
 	wg.Wait()
 	fmt.Fprint(stdout, sim.FormatHuntTable(rows))

@@ -66,6 +66,15 @@ func (s *Store) SetBugs(b Bugs) { s.bugs = b }
 // Size Marshal çıktısının bayt uzunluğudur (artımlı izlenir).
 func (s *Store) Size() int { return s.size }
 
+// Peek anahtarın mevcut değerini log'suz okur (yalnız sim'in kv-local-read hatası; durum değişmez).
+// Yoksa nil. Dönen dilim paylaşılır: değiştirilmemeli.
+func (s *Store) Peek(key []byte) []byte {
+	if i, ok := s.findPair(key); ok {
+		return s.pairs[i].val
+	}
+	return nil
+}
+
 // Digest uygulanan komut zincirinin özetidir (K36).
 func (s *Store) Digest() uint64 { return s.digest }
 
