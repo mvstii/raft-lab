@@ -33,8 +33,11 @@ func TestBugsZeroHashUnchanged(t *testing.T) {
 }
 
 // Her bayrak SnapChaosConfig'te SPEC tablosundaki invariant'lardan biriyle yakalanır.
-// commit-old-term: 30000 tohumda (adım 11 taraması) hiçbir invariant yakalamadı; burada yalnız
-// "yakalanırsa beklenen ad" denetlenir ve bulunamadığı loglanır (hunt tablosunda "—").
+// commit-old-term: 30000 tohumda (adım 11 taraması) hiçbir invariant yakalamadı; eşdeğer mutant:
+// K7 (lider no-op) + "ack = ekleme sonu" ile becomeLeader next'i no-op'tan önceki lastIndex+1'e kurar,
+// no-op aynı MsgApp'te gider, takipçi ack'i ≥ no-op olur; bayrak yalnız "eski girdi çoğunlukta, no-op
+// değil" durumunda fark yaratır, bu sim'de erişilemez (kanıt: çekirdekte TestBugCommitOldTerm +
+// TestFigure8/d). Burada yalnız "yakalanırsa beklenen ad" denetlenir, bulunamadığı loglanır (hunt "—").
 func TestBugsCaughtBySim(t *testing.T) {
 	cases := []struct {
 		bug     raft.Bugs

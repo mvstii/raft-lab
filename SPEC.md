@@ -78,3 +78,19 @@ S MsgSnap kimliği Step'teki peer denetimiyle aynı (kimlik doğrulama H7). T bo
 - [ ] storagetest memDisk + boltstore'da snapshot testleriyle yeşil; H4 bolt dosyası açılır.
 - [ ] Altın hash adım 1-11 değişmez (`Every=0, Bugs=0`); `raft/imports_test.go` yeşil.
 - [ ] `raftsim -hunt 10000 -bug all` tablosu README'de; `bugSeeds` regresyonu yeşil; gecelik iş elle (`workflow_dispatch`, 200 tohum) bir kez yeşil + bir kez bilerek bayraklı kırmızı (artifact/issue görüldü). PROJE.md güncel; PR → main.
+
+## H5 bulguları
+**Hunt tablosu** (`raftsim -hunt 2000 -bug all`, ~130 sn, gerçek çıktı):
+
+| bayrak | config | ilk tohum | invariant | t(ms) | güvenlik config | güvenlik tohum | güvenlik invariant | hata |
+|---|---|---|---|---|---|---|---|---|
+| commit-old-term | — | — | — | — | — | — | — | — |
+| vote-not-persisted | SnapChaos | 1 | PersistBeforeSend | 140 | — | — | — | — |
+| vote-no-uptodate | SnapChaos | 1 | LeaderCompleteness | 7052 | SnapChaos | 1 | LeaderCompleteness | — |
+| stale-snapshot | SnapChaos | 1 | CommitMonotonic | 945 | SnapChaos | 1 | SnapshotConsistency | — |
+| snap-index-shift | SnapChaos | 1 | PersistBeforeSend | 936 | — | — | — | — |
+
+SnapChaos (1000 tohum): 0 ihlal, commit gecikmesi p50/p99 = 22/253 ms, ~14606 InstallSnapshot.
+
+**`commit-old-term` = eşdeğer mutant (sim'de erişilemez).** K7 (lider no-op) + "ack = ekleme sonu" birlikte: `becomeLeader` next'i no-op'tan önceki lastIndex+1'e kurar, no-op aynı MsgApp'te gider, takipçi ack'i ≥ no-op indeksi olur. Bayrak yalnız "eski girdi çoğunlukta, no-op değil" durumunda fark yaratır; bu durum normal akışta oluşmaz. Kanıt: çekirdekte `TestBugCommitOldTerm` + `TestFigure8/d` (`raft/harness_test.go:243`, elle enjekte MsgAppResp). Sim'de 2000×3 config ve 300'lük deneylerde 0 ihlal; no-op atlanırsa eski-term commit 300 tohumda 1433 kez oluşur ama makale senaryosu rastgele hatalarla oluşmaz, yönlendirilmiş takvim gerekir. Tabloda "—" kalır; parametre (Every/hata oranı) ayarlanmadı (R2).
+**H6+ backlog** (seçenek 2): bayrak no-op'u atlasın + sim "kuyruğu kes" takvimi, ~60 satır.
