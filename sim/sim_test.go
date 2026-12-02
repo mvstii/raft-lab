@@ -481,6 +481,18 @@ func TestGoldenHashSeed1(t *testing.T) {
 	}
 }
 
+func TestGoldenHashSnapChaosSeed1(t *testing.T) {
+	// H6 hash kilidi (K41): KV kapalı yolda tüm H6 adımları boyunca aynı kalmalı.
+	const want = "818bdb50121439b92f1a0e4f3ad1010f5f64b0ee9786c05643e5dd2417967d6d"
+	r, err := Run(SnapChaosConfig(1), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hex.EncodeToString(r.Hash[:]); got != want {
+		t.Fatalf("snapchaos seed 1 hash = %s, want %s", got, want)
+	}
+}
+
 func TestStateEventsEmitted(t *testing.T) {
 	var buf bytes.Buffer
 	if _, err := Run(noCrash(1), &buf); err != nil {
