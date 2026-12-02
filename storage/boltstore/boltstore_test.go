@@ -1,6 +1,7 @@
 package boltstore
 
 import (
+	"encoding/binary"
 	"path/filepath"
 	"testing"
 
@@ -21,10 +22,12 @@ func openAt(t *testing.T, path string) *Store {
 }
 
 func TestConformance(t *testing.T) {
-	storagetest.Run(t, func(t *testing.T) func() storage.Store {
+	mk := func(t *testing.T) func() storage.Store {
 		path := filepath.Join(t.TempDir(), "raft.db")
 		return func() storage.Store { return openAt(t, path) }
-	})
+	}
+	storagetest.Run(t, mk)
+	storagetest.RunSnapshot(t, mk)
 }
 
 func ents(from, term uint64, data ...string) []pb.Entry {
@@ -134,5 +137,157 @@ func TestSaveAtomicOnError(t *testing.T) {
 	gh, ge := st.HardState, st.Entries
 	if err != nil || gh != hs || len(ge) != 2 || ge[1].Term != 1 || string(ge[1].Data) != "b" {
 		t.Fatalf("state changed: %+v %+v %v", gh, ge, err)
+	}
+}
+
+func snapPut(meta, data []byte) func(tx *bolt.Tx) error {
+	return func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketSnap)
+		if err := b.Put(keySnapMeta, meta); err != nil {
+			return err
+		}
+		return b.Put(keySnapData, data)
+	}
+}
+
+func snapMeta(index, term uint64) []byte {
+	b := make([]byte, 16)
+	binary.LittleEndian.PutUint64(b[0:], index)
+	binary.LittleEndian.PutUint64(b[8:], term)
+	return b
+}
+
+func TestSnapSaveAtomicOnError(t *testing.T) {
+	s := openAt(t, filepath.Join(t.TempDir(), "raft.db"))
+	defer s.Close()
+	hs := pb.HardState{Term: 1, Commit: 2}
+	if err := s.Save(hs, nil, ents(1, 1, "a", "b", "c")); err != nil {
+		t.Fatal(err)
+	}
+	snap := &pb.Snapshot{Metadata: pb.SnapshotMetadata{Index: 2, Term: 1}, Data: []byte("S2")}
+	// snap geçerli ama hs.Commit son indeksi aşıyor: snap da yazılmamalı, girdiler silinmemeli.
+	if err := s.Save(pb.HardState{Term: 1, Commit: 9}, snap, nil); err == nil {
+		t.Fatal("bad save accepted")
+	}
+	// snap geçerli ama ents boşluklu.
+	if err := s.Save(pb.HardState{Term: 1, Commit: 2}, snap, ents(9, 1, "x")); err == nil {
+		t.Fatal("gap save accepted")
+	}
+	st, err := s.Load()
+	if err != nil || st.HardState != hs || st.Snapshot.Metadata != (pb.SnapshotMetadata{}) || len(st.Snapshot.Data) != 0 || len(st.Entries) != 3 {
+		t.Fatalf("state changed: %+v %v", st, err)
+	}
+}
+
+func TestLoadH4FileNoSnapBucket(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "raft.db")
+	// H4 dosyası: yalnız meta + entries kovaları.
+	db, err := bolt.Open(path, 0o600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = db.Update(func(tx *bolt.Tx) error {
+		m, err := tx.CreateBucket(bucketMeta)
+		if err != nil {
+			return err
+		}
+		e, err := tx.CreateBucket(bucketEntries)
+		if err != nil {
+			return err
+		}
+		var b [hsLen]byte
+		b[0], b[16] = 1, 1
+		if err := m.Put(keyHS, b[:]); err != nil {
+			return err
+		}
+		v := make([]byte, 9)
+		v[0], v[8] = 1, 'a'
+		return e.Put(idxKey(1), v)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s := openAt(t, path)
+	defer s.Close()
+	st, err := s.Load()
+	if err != nil || st.HardState != (pb.HardState{Term: 1, Commit: 1}) || st.Snapshot.Metadata != (pb.SnapshotMetadata{}) || len(st.Entries) != 1 {
+		t.Fatalf("Load = %+v %v", st, err)
+	}
+	// snap kovası sonradan silinse de (eski dosya) Load boş snapshot ile çalışır.
+	if err := s.db.Update(func(tx *bolt.Tx) error { return tx.DeleteBucket(bucketSnap) }); err != nil {
+		t.Fatal(err)
+	}
+	if st, err = s.Load(); err != nil || len(st.Entries) != 1 {
+		t.Fatalf("Load without snap bucket = %+v %v", st, err)
+	}
+	// ve yazma yine çalışır (kova yeniden oluşur).
+	snap := &pb.Snapshot{Metadata: pb.SnapshotMetadata{Index: 1, Term: 1}, Data: []byte("S")}
+	if err := s.Save(pb.HardState{}, snap, nil); err != nil {
+		t.Fatalf("Save snap on H4 file: %v", err)
+	}
+}
+
+func TestCorruptSnapMetaRejected(t *testing.T) {
+	cases := map[string]func(tx *bolt.Tx) error{
+		"short snap meta":      snapPut([]byte{1, 2}, nil),
+		"first key not snap+1": snapPut(snapMeta(2, 5), nil), // girdiler 1,2 duruyor; 3 beklenir
+		"first entry term low": snapPut(snapMeta(0, 9), nil), // ilk girdi term 5 < 9
+		"commit below snap": func(tx *bolt.Tx) error {
+			eb := tx.Bucket(bucketEntries)
+			for _, i := range []uint64{1, 2} {
+				if err := eb.Delete(idxKey(i)); err != nil {
+					return err
+				}
+			}
+			v := make([]byte, 8)
+			v[0] = 5
+			if err := eb.Put(idxKey(3), v); err != nil {
+				return err
+			}
+			var b [hsLen]byte
+			b[0], b[16] = 5, 1 // Commit 1 < snap.Index 2
+			if err := tx.Bucket(bucketMeta).Put(keyHS, b[:]); err != nil {
+				return err
+			}
+			return snapPut(snapMeta(2, 5), nil)(tx)
+		},
+	}
+	for name, corrupt := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := openAt(t, filepath.Join(t.TempDir(), "raft.db"))
+			defer s.Close()
+			if err := s.Save(pb.HardState{Term: 5, Commit: 2}, nil, ents(1, 5, "a", "b")); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.db.Update(corrupt); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Load(); err == nil {
+				t.Fatal("corrupt snap state accepted")
+			}
+		})
+	}
+}
+
+func TestSnapCloseReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "raft.db")
+	s := openAt(t, path)
+	if err := s.Save(pb.HardState{Term: 2, Commit: 2}, nil, ents(1, 2, "a", "b", "c")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(pb.HardState{}, &pb.Snapshot{Metadata: pb.SnapshotMetadata{Index: 2, Term: 2}, Data: []byte("S2")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openAt(t, path)
+	defer s.Close()
+	st, err := s.Load()
+	if err != nil || st.Snapshot.Metadata.Index != 2 || string(st.Snapshot.Data) != "S2" || len(st.Entries) != 1 || st.Entries[0].Index != 3 {
+		t.Fatalf("reopen = %+v %v", st, err)
 	}
 }
