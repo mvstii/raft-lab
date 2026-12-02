@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"strconv"
 
+	"github.com/mvstii/raft-lab/kv"
 	"github.com/mvstii/raft-lab/raft"
 	pb "github.com/mvstii/raft-lab/raft/raftpb"
 	"github.com/mvstii/raft-lab/storage"
@@ -200,6 +201,14 @@ func (s *Sim) newIncarnation(id uint64) (raft.Node, error) {
 			return nil, errors.New("sim: disk snapshot data malformed")
 		}
 		s.sm[id-1] = smState{index: si, hash: sh, snapIdx: si}
+		if s.kvOn() {
+			if err := s.kvInstall(id, payload, si); err != nil {
+				return nil, errors.New("sim: disk snapshot data malformed")
+			}
+		}
+	}
+	if s.kvOn() && s.sm[id-1].store == nil {
+		s.sm[id-1].store = kv.NewWithBugs(s.cfg.KVBugs)
 	}
 	s.inv.resetApply(id)
 	s.inv.lastApply[id-1] = d.snap.Metadata.Index
@@ -468,8 +477,14 @@ func (s *Sim) drain(id uint64) error {
 			if name, detail := s.inv.onInstall(id, r.Snapshot.Metadata.Index); name != "" {
 				return s.violate(id, n.Status().Term, name, detail)
 			}
-			if _, err := s.sm[id-1].install(r.Snapshot, s.kvOn()); err != nil {
+			payload, err := s.sm[id-1].install(r.Snapshot, s.kvOn())
+			if err != nil {
 				return err
+			}
+			if s.kvOn() {
+				if err := s.kvInstall(id, payload, r.Snapshot.Metadata.Index); err != nil {
+					return err
+				}
 			}
 		}
 		for _, e := range r.Committed {
@@ -478,6 +493,11 @@ func (s *Sim) drain(id uint64) error {
 				return s.violate(id, n.Status().Term, name, detail)
 			}
 			s.sm[id-1].apply(e)
+			if s.kvOn() {
+				if err := s.kvApply(id, e); err != nil {
+					return err
+				}
+			}
 		}
 		n.Advance(r)
 		if err := s.maybeCompact(id, n); err != nil {

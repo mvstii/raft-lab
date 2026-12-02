@@ -56,7 +56,11 @@ func (s *Sim) maybeCompact(id uint64, n raft.Node) error {
 	if every == 0 || m.index < m.snapIdx+every {
 		return nil
 	}
-	err := n.Compact(m.index, smData(m.index, m.hash))
+	var payload []byte
+	if s.kvOn() {
+		payload = m.store.Marshal() // K35: başlık ++ KV yükü
+	}
+	err := n.Compact(m.index, smDataKV(m.index, m.hash, payload))
 	switch {
 	case err == nil:
 		m.snapIdx = m.index

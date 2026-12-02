@@ -1,6 +1,8 @@
 package sim
 
 import (
+	"errors"
+	"slices"
 	"strconv"
 
 	"github.com/mvstii/raft-lab/kv"
@@ -172,6 +174,64 @@ func (s *Sim) kvRetry(e event) error {
 		return nil
 	}
 	return s.kvAttempt(c)
+}
+
+// kvApply düğümün durum makinesine girdiyi uygular ve bekleyen kayıtları eşleştirir (K37).
+// Eşleşme: idx aynı ∧ e.Term == waiter.term ∧ cmd (client, seq) aynı. Eşleşen ve etkili/Dup
+// sonuç → kayıpsız gecikmeyle yanıt planlanır (Stale/Err → yanıt yok). Eşleşmeyen → kv_fail
+// (yalnız istemcinin GÜNCEL denemesi için; eski deneme sessiz). idx < e.Index kalanlar
+// (snapshot atlaması) sessizce düşer → istemci zaman aşımı.
+func (s *Sim) kvApply(id uint64, e raft.Entry) error {
+	m := &s.sm[id-1]
+	res := m.store.Apply(e.Index, e.Data)
+	n := 0
+	for n < len(m.waiters) && m.waiters[n].idx <= e.Index {
+		n++
+	}
+	if n == 0 {
+		return nil
+	}
+	ws := slices.Clone(m.waiters[:n])
+	m.waiters = slices.Delete(m.waiters, 0, n)
+	cmd, derr := kv.Decode(e.Data)
+	for _, w := range ws {
+		if w.idx != e.Index {
+			continue
+		}
+		if e.Term == w.term && derr == nil && cmd.Client == w.client && cmd.Seq == w.seq {
+			if res.Err == nil && !res.Stale {
+				k := s.cfg.Net
+				at := s.now + s.randRange(s.kvRng, k.MinDelayMs, k.MaxDelayMs)
+				s.push(event{at: at, kind: evKVRet, rep: &kvReply{client: w.client, seq: w.seq, node: id, index: e.Index, val: res.Value}})
+			}
+			continue
+		}
+		c := &s.kvc[w.client-1]
+		if c.pending && c.seq == w.seq && c.att == w.att {
+			s.emit(Event{Node: id, Kind: KindKVFail, Term: e.Term, Index: e.Index, Note: c.note(len(c.val)) + " overwritten"})
+			c.hint, c.rr = 0, id
+			s.push(event{at: s.now + s.cfg.KV.RetryMs, kind: evKVRetry, node: c.id, gen: c.att})
+		}
+	}
+	return nil
+}
+
+// kvInstall snapshot yükünü (K35) katı çözer; bu düğümün store'unu değiştirir ve
+// atlanan indekslerin waiter'larını düşürür.
+func (s *Sim) kvInstall(id uint64, payload []byte, snapIdx uint64) error {
+	st, err := kv.Unmarshal(payload)
+	if err != nil {
+		return errors.New("sim: snapshot kv payload malformed")
+	}
+	st.SetBugs(s.cfg.KVBugs)
+	m := &s.sm[id-1]
+	m.store = st
+	n := 0
+	for n < len(m.waiters) && m.waiters[n].idx <= snapIdx {
+		n++
+	}
+	m.waiters = slices.Delete(m.waiters, 0, n)
+	return nil
 }
 
 // kvDeliver planlı yanıtı teslim eder: yalnız istemcinin bekleyen seq'ine; eski seq yok sayılır.

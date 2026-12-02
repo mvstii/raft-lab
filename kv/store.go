@@ -60,6 +60,9 @@ func NewWithBugs(b Bugs) *Store {
 	return &Store{size: headerSize, maxState: MaxStateBytes, bugs: b}
 }
 
+// SetBugs bug bayraklarını atar (Unmarshal ile kurulan Store için; yalnız sim/hunt).
+func (s *Store) SetBugs(b Bugs) { s.bugs = b }
+
 // Size Marshal çıktısının bayt uzunluğudur (artımlı izlenir).
 func (s *Store) Size() int { return s.size }
 
