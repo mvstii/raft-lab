@@ -203,6 +203,10 @@ func (s *Sim) newIncarnation(id uint64) (raft.Node, error) {
 		s.sm[id-1] = smState{index: si, hash: sh, snapIdx: si}
 		if s.kvOn() {
 			if err := s.kvInstall(id, payload, si); err != nil {
+				var ie *InvariantError
+				if errors.As(err, &ie) {
+					return nil, err
+				}
 				return nil, errors.New("sim: disk snapshot data malformed")
 			}
 		}

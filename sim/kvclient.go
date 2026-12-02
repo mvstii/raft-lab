@@ -184,6 +184,9 @@ func (s *Sim) kvRetry(e event) error {
 func (s *Sim) kvApply(id uint64, e raft.Entry) error {
 	m := &s.sm[id-1]
 	res := m.store.Apply(e.Index, e.Data)
+	if name, detail := s.inv.onKVApply(id, e, res, m.store.Digest()); name != "" {
+		return s.violate(id, e.Term, name, detail)
+	}
 	n := 0
 	for n < len(m.waiters) && m.waiters[n].idx <= e.Index {
 		n++
@@ -222,6 +225,9 @@ func (s *Sim) kvInstall(id uint64, payload []byte, snapIdx uint64) error {
 	st, err := kv.Unmarshal(payload)
 	if err != nil {
 		return errors.New("sim: snapshot kv payload malformed")
+	}
+	if name, detail := s.inv.onKVInstall(id, snapIdx, st.Digest()); name != "" {
+		return s.violate(id, 0, name, detail)
 	}
 	st.SetBugs(s.cfg.KVBugs)
 	m := &s.sm[id-1]

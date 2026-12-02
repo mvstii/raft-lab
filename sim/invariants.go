@@ -1,9 +1,11 @@
 package sim
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 
+	"github.com/mvstii/raft-lab/kv"
 	"github.com/mvstii/raft-lab/raft"
 	pb "github.com/mvstii/raft-lab/raft/raftpb"
 )
@@ -40,6 +42,9 @@ type invariants struct {
 	committed []commitRec // indeks-1; ilk commit edilen girdi (I5, I6)
 	applied   []applyRec  // indeks-1; ilk uygulanan (term, veri) (I6)
 	lastApply []uint64    // düğüm başına bu enkarnasyonda son uygulanan indeks (I8)
+
+	kvApplied []kvRec    // I14: indeks-1
+	kvDedup   []dedupRec // I15: (client, seq)'e göre sıralı
 
 	// allowUnrecordedLead yalnız testler içindir: elle mesaj enjekte eden testler
 	// lidersiz bir term'de Lead!=0 üretir; bayrak kapalıyken bu LeadConsistency ihlalidir.
@@ -247,6 +252,75 @@ func (v *invariants) onInstall(id, index uint64) (name, detail string) {
 		return "CompactedPrefixCommitted", "node " + u(id) + " snapshot install " + u(index) + " rolls back applied " + u(v.lastApply[id-1])
 	}
 	v.lastApply[id-1] = index
+	return "", ""
+}
+
+// kvRec I14: index başına ilk uygulayanın (sonuç özeti, Digest) kaydı.
+type kvRec struct {
+	set         bool
+	res, digest uint64
+}
+
+// dedupRec I15: (client, seq) çiftinin ilk etkili uygulandığı index.
+type dedupRec struct{ client, seq, idx uint64 }
+
+// kvResultHash Result'ın düğümler arası karşılaştırılan özeti (değer + bayraklar).
+func kvResultHash(r kv.Result) uint64 {
+	var flag byte
+	switch {
+	case r.Err != nil:
+		flag = 3
+	case r.Stale:
+		flag = 2
+	case r.Dup:
+		flag = 1
+	}
+	return dataHash(append([]byte{flag}, r.Value...))
+}
+
+// onKVApply I14 KVApplyConsistency (aynı index → aynı sonuç özeti ve Digest) ve
+// I15 DedupOnce. I15 kv'nin oturum tablosuna güvenmez: cmd'yi bağımsız çözer ve
+// kv'nin Dup/Stale/Err bayrağından bağımsız olarak yalnız "etkili" uygulamayı sayar
+// (Dup=false ∧ Stale=false ∧ Err=nil); aynı (client, seq) iki farklı index'te etkili olamaz.
+func (v *invariants) onKVApply(id uint64, e raft.Entry, r kv.Result, digest uint64) (name, detail string) {
+	rec := kvRec{set: true, res: kvResultHash(r), digest: digest}
+	for uint64(len(v.kvApplied)) < e.Index {
+		v.kvApplied = append(v.kvApplied, kvRec{})
+	}
+	if p := v.kvApplied[e.Index-1]; !p.set {
+		v.kvApplied[e.Index-1] = rec
+	} else if p != rec {
+		return "KVApplyConsistency", "node " + u(id) + " index " + u(e.Index) + " applied with different result/digest"
+	}
+	if r.Dup || r.Stale || r.Err != nil {
+		return "", ""
+	}
+	c, err := kv.Decode(e.Data)
+	if err != nil {
+		return "", ""
+	}
+	k := sort.Search(len(v.kvDedup), func(i int) bool {
+		d := v.kvDedup[i]
+		return d.client > c.Client || (d.client == c.Client && d.seq >= c.Seq)
+	})
+	if k < len(v.kvDedup) && v.kvDedup[k].client == c.Client && v.kvDedup[k].seq == c.Seq {
+		if first := v.kvDedup[k].idx; first != e.Index {
+			return "DedupOnce", "node " + u(id) + " client " + u(c.Client) + " seq " + u(c.Seq) + " effective at index " + u(e.Index) + ", first at " + u(first)
+		}
+		return "", ""
+	}
+	v.kvDedup = slices.Insert(v.kvDedup, k, dedupRec{c.Client, c.Seq, e.Index})
+	return "", ""
+}
+
+// onKVInstall I14: snapshot yükünün Digest'i, o indeksteki küresel kayıtla eşleşmeli.
+func (v *invariants) onKVInstall(id, index, digest uint64) (name, detail string) {
+	if index == 0 || index > uint64(len(v.kvApplied)) || !v.kvApplied[index-1].set {
+		return "", ""
+	}
+	if want := v.kvApplied[index-1].digest; want != digest {
+		return "KVApplyConsistency", "node " + u(id) + " snapshot install " + u(index) + " payload digest differs from applied record"
+	}
 	return "", ""
 }
 
