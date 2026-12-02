@@ -18,18 +18,22 @@ func (m *smState) apply(e raft.Entry) {
 	m.hash = chainHash(m.hash, e)
 }
 
-// install snapshot verisini yükler; sim verisi değilse hata.
-func (m *smState) install(snap *pb.Snapshot) error {
-	si, sh, ok := parseSmData(snap.Data)
-	if !ok || si != snap.Metadata.Index {
-		return errors.New("sim: snapshot data malformed")
+// install snapshot verisini yükler; sim verisi değilse veya KV yükü config ile
+// uyuşmuyorsa (kvOn ≠ yük var) hata (K35). KV yükünü çağırana döner.
+func (m *smState) install(snap *pb.Snapshot, kvOn bool) ([]byte, error) {
+	si, sh, payload, ok := parseSmData(snap.Data)
+	if !ok || si != snap.Metadata.Index || kvOn != (len(payload) > 0) {
+		return nil, errors.New("sim: snapshot data malformed")
 	}
 	m.index, m.hash = si, sh
 	if si > m.snapIdx {
 		m.snapIdx = si
 	}
-	return nil
+	return payload, nil
 }
+
+// kvOn KV durum makinesi açık mı (K35). Config.KV adım 7'de gelir; o zamana dek kapalı.
+func (s *Sim) kvOn() bool { return false }
 
 // maybeCompact Every doluysa düğümü applied'a kadar kırpar (K21). Hata yutulmaz
 // (ErrCompacted/ErrUnavailable yarış durumları hariç).

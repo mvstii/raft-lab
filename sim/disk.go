@@ -162,18 +162,23 @@ func smData(index, hash uint64) []byte {
 	return b
 }
 
-// parseSmData smData'yı çözer; biçim uymazsa ok=false.
-func parseSmData(b []byte) (index, hash uint64, ok bool) {
-	if len(b) != 16 {
-		return 0, 0, false
+// smDataKV smData başlığına KV yükünü ekler (K35). Boş yük → smData ile bayt-özdeş.
+func smDataKV(index, hash uint64, payload []byte) []byte {
+	return append(smData(index, hash), payload...)
+}
+
+// parseSmData smData'yı çözer: [0:16] başlık, [16:] KV yükü (K35); len<16 → ok=false.
+func parseSmData(b []byte) (index, hash uint64, payload []byte, ok bool) {
+	if len(b) < 16 {
+		return 0, 0, nil, false
 	}
-	return binary.LittleEndian.Uint64(b[0:]), binary.LittleEndian.Uint64(b[8:]), true
+	return binary.LittleEndian.Uint64(b[0:]), binary.LittleEndian.Uint64(b[8:]), b[16:], true
 }
 
 // snapBase snapshot verisinden zincir tabanını türetir: sim verisinde küresel zincir
 // değeri (düğümler arası karşılaştırılabilir), değilse dataHash.
 func snapBase(b []byte) uint64 {
-	if _, h, ok := parseSmData(b); ok {
+	if _, h, _, ok := parseSmData(b); ok {
 		return h
 	}
 	return dataHash(b)

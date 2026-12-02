@@ -180,8 +180,8 @@ func (s *Sim) newIncarnation(id uint64) (raft.Node, error) {
 	s.sm[id-1] = smState{}
 	if d.snap.Metadata.Index > 0 {
 		snap = &pb.Snapshot{Metadata: d.snap.Metadata, Data: append([]byte(nil), d.snap.Data...)}
-		si, sh, ok := parseSmData(d.snap.Data)
-		if !ok || si != d.snap.Metadata.Index {
+		si, sh, payload, ok := parseSmData(d.snap.Data)
+		if !ok || si != d.snap.Metadata.Index || s.kvOn() != (len(payload) > 0) {
 			return nil, errors.New("sim: disk snapshot data malformed")
 		}
 		s.sm[id-1] = smState{index: si, hash: sh, snapIdx: si}
@@ -444,7 +444,7 @@ func (s *Sim) drain(id uint64) error {
 			if name, detail := s.inv.onInstall(id, r.Snapshot.Metadata.Index); name != "" {
 				return s.violate(id, n.Status().Term, name, detail)
 			}
-			if err := s.sm[id-1].install(r.Snapshot); err != nil {
+			if _, err := s.sm[id-1].install(r.Snapshot, s.kvOn()); err != nil {
 				return err
 			}
 		}

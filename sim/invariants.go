@@ -190,7 +190,7 @@ func (v *invariants) snapConsistent(id uint64, d *memDisk) (name, detail string)
 	if c.term != sm.Term {
 		return "SnapshotConsistency", "node " + u(id) + " snapshot index " + u(sm.Index) + " term " + u(sm.Term) + ", committed term " + u(c.term)
 	}
-	if i, h, ok := parseSmData(d.snap.Data); !ok || i != sm.Index || h != c.chain {
+	if i, h, _, ok := parseSmData(d.snap.Data); !ok || i != sm.Index || h != c.chain {
 		return "SnapshotConsistency", "node " + u(id) + " snapshot data digest differs from commit chain at " + u(sm.Index)
 	}
 	v.diskSnap[id-1] = sm.Index
