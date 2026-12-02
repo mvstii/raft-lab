@@ -160,7 +160,11 @@ func Run(cfg Config, trace io.Writer) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if err := s.RunUntil(cfg.DurationMs); err != nil {
+	err = s.RunUntil(cfg.DurationMs)
+	if err == nil && s.kvOn() {
+		err = s.checkLinearizable(kvLinTimeout) // K39
+	}
+	if err != nil {
 		_, cerr := s.Close() // ihlal izi diske yazılabilsin; yazım hatası yutulmaz
 		if cerr != nil && !errors.Is(err, cerr) {
 			err = errors.Join(err, cerr)

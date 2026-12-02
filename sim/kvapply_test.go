@@ -3,13 +3,9 @@ package sim
 import (
 	"bytes"
 	"encoding/hex"
-	"math"
 	"testing"
-	"time"
 
-	"github.com/anishathalye/porcupine"
 	"github.com/mvstii/raft-lab/kv"
-	"github.com/mvstii/raft-lab/kv/kvmodel"
 	"github.com/mvstii/raft-lab/raft"
 )
 
@@ -303,51 +299,6 @@ func TestKVOffHashUnchanged(t *testing.T) {
 	}
 	if s.kvc != nil || s.kvh != nil {
 		t.Fatal("KV kapalı: istemci/geçmiş oluştu")
-	}
-}
-
-// Waiter eşleştirmesinin uçtan uca kanıtı (R4): KVChaos geçmişi porcupine'de doğrusal.
-// Üretim bağlantısı (Run sonu) adım 11'dedir; bu test geçmişi kendisi dönüştürür.
-func TestKVChaosHistoryLinearizable(t *testing.T) {
-	n := uint64(30)
-	if testing.Short() {
-		n = 5
-	}
-	rets := 0
-	for seed := uint64(1); seed <= n; seed++ {
-		s, err := New(KVChaosConfig(seed), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.RunUntil(s.cfg.DurationMs); err != nil {
-			t.Fatalf("seed %d: %v", seed, err)
-		}
-		if _, err := s.Close(); err != nil {
-			t.Fatal(err)
-		}
-		var ops []porcupine.Operation
-		for _, h := range s.kvh {
-			ret := h.ret
-			if ret < 0 {
-				if h.in.op == uint8(kv.OpGet) {
-					continue // V2: dönmemiş Get atılır
-				}
-				ret = math.MaxInt64
-			} else {
-				rets++
-			}
-			ops = append(ops, porcupine.Operation{
-				ClientId: int(h.client), Call: h.call, Return: ret,
-				Input:  kvmodel.Input{Op: h.in.op, Key: h.in.key, Value: h.in.val},
-				Output: kvmodel.Output{Value: h.out.val},
-			})
-		}
-		if r := porcupine.CheckOperationsTimeout(kvmodel.Model(), ops, 10*time.Second); r != porcupine.Ok {
-			t.Fatalf("seed %d: porcupine = %v (ops=%d)", seed, r, len(ops))
-		}
-	}
-	if rets == 0 {
-		t.Fatal("hiç işlem dönmedi")
 	}
 }
 
