@@ -68,6 +68,8 @@ type Sim struct {
 	kvc      []kvClient // K37: istemciler (KV kapalıyken nil)
 	kvh      []histOp   // K38: sanal zamanlı geçmiş
 	kvClock  uint64     // call/ret olay sayacı
+	kvDup    int        // sayaç (yalnız rapor; RNG/hash'e girmez): Dup uygulamalar
+	kvStale  int        // sayaç: Stale uygulamalar
 	armed    []armState // K16: silahlı (ara-drain çökecek) düğümler
 	propN    uint64     // öneri deneme sayacı (Data = p<propN>)
 	part     []bool     // aktif bölünmede azınlık tarafı (indeks id-1); nil → yok

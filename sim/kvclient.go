@@ -187,6 +187,12 @@ func (s *Sim) kvApply(id uint64, e raft.Entry) error {
 	if name, detail := s.inv.onKVApply(id, e, res, m.store.Digest()); name != "" {
 		return s.violate(id, e.Term, name, detail)
 	}
+	if res.Dup {
+		s.kvDup++
+	}
+	if res.Stale {
+		s.kvStale++
+	}
 	n := 0
 	for n < len(m.waiters) && m.waiters[n].idx <= e.Index {
 		n++
