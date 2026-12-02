@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/mvstii/raft-lab/sim"
@@ -52,6 +53,39 @@ func TestRunDeterministic(t *testing.T) {
 	}
 	if bytes.Contains(files[0], []byte{'\r'}) {
 		t.Fatal("CR in trace file")
+	}
+}
+
+func TestRunKVDeterministic(t *testing.T) {
+	dir := t.TempDir()
+	var outs [2]string
+	var files [2][]byte
+	for i := range outs {
+		p := filepath.Join(dir, "kv"+string(rune('a'+i))+".jsonl")
+		var out, errb bytes.Buffer
+		if code := run([]string{"-kv", "-seed", "3", "-duration", "3s", "-trace", p}, &out, &errb); code != 0 {
+			t.Fatalf("exit %d: %s", code, errb.String())
+		}
+		outs[i] = out.String()
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[i] = b
+	}
+	if !strings.HasPrefix(outs[0], "seed=3 nodes=3 sim=3s events=") || outs[0] != outs[1] || !bytes.Equal(files[0], files[1]) || len(files[0]) == 0 {
+		t.Fatalf("kv run not deterministic/well-formed: %q vs %q", outs[0], outs[1])
+	}
+	var o, e bytes.Buffer
+	if code := run([]string{"-seed", "3", "-duration", "3s"}, &o, &e); code != 0 || o.String() == outs[0] {
+		t.Fatalf("-kv must differ from plain run: code=%d", code)
+	}
+}
+
+func TestRunKVRejectsFaults(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := run([]string{"-kv", "-faults", "all"}, &out, &errb); code != 2 {
+		t.Fatalf("exit %d, want 2", code)
 	}
 }
 
@@ -198,7 +232,22 @@ func TestHuntAllRowsInFixedOrder(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, e.String())
 	}
 	lines := bytes.Split(bytes.TrimSpace(out.Bytes()), []byte("\n"))
-	if len(lines) != 2+5 {
+	if len(lines) != 2+5+2 {
 		t.Fatalf("satır sayısı %d:\n%s", len(lines), out.String())
+	}
+	for _, name := range []string{"kv-no-dedup", "kv-local-read"} {
+		if !bytes.Contains(out.Bytes(), []byte("| "+name+" | ")) {
+			t.Fatalf("%s satırı yok:\n%s", name, out.String())
+		}
+	}
+}
+
+func TestHuntKVBugSelectable(t *testing.T) {
+	var out, e bytes.Buffer
+	if code := run([]string{"-hunt", "100", "-bug", "kv-local-read", "-safety-only"}, &out, &e); code != 0 {
+		t.Fatalf("exit %d: %s", code, e.String())
+	}
+	if !bytes.Contains(out.Bytes(), []byte("| kv-local-read | — | — | — | — | KVChaos |")) || !bytes.Contains(out.Bytes(), []byte("| Linearizability |")) {
+		t.Fatalf("tablo:\n%s", out.String())
 	}
 }

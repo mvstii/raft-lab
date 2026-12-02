@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"strconv"
 
+	"github.com/mvstii/raft-lab/kv"
 	"github.com/mvstii/raft-lab/raft"
 	pb "github.com/mvstii/raft-lab/raft/raftpb"
 	"github.com/mvstii/raft-lab/storage"
@@ -24,6 +25,7 @@ const (
 	raftStream    = 0x72616674   // "raft"
 	workStream    = 0x776f726b   // "work"
 	drainStream   = 0x6472616e   // "dran"
+	kvStream      = 0x6b7673     // "kvs" (K37)
 )
 
 // Result bir koşunun özeti. Events iz satırı sayısıdır.
@@ -62,6 +64,12 @@ type Sim struct {
 	spikeRng *rand.Rand
 	workRng  *rand.Rand
 	drainRng *rand.Rand
+	kvRng    *rand.Rand // K37: yalnız KV açıkken oluşur (kapalıyken hiç çekilmez)
+	kvc      []kvClient // K37: istemciler (KV kapalıyken nil)
+	kvh      []histOp   // K38: sanal zamanlı geçmiş
+	kvClock  uint64     // call/ret olay sayacı
+	kvDup    int        // sayaç (yalnız rapor; RNG/hash'e girmez): Dup uygulamalar
+	kvStale  int        // sayaç: Stale uygulamalar
 	armed    []armState // K16: silahlı (ara-drain çökecek) düğümler
 	propN    uint64     // öneri deneme sayacı (Data = p<propN>)
 	part     []bool     // aktif bölünmede azınlık tarafı (indeks id-1); nil → yok
@@ -111,10 +119,17 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 		leaderMs: -1,
 	}
 	s.inv.safetyOnly = cfg.SafetyOnly
+	if cfg.KV.Clients > 0 {
+		s.kvRng = newStream(cfg.Seed, kvStream)
+	}
 	for id := uint64(1); id <= uint64(cfg.Nodes); id++ {
 		s.peers = append(s.peers, id)
 	}
-	s.emit(Event{Kind: KindStart, Note: "v=2 nodes=" + strconv.Itoa(cfg.Nodes) +
+	ver := "v=2"
+	if cfg.KV.Clients > 0 {
+		ver = "v=3 kv=1" // K40: KV açıkken eklemeli sürüm; kapalıyken v=2 (hash aynı)
+	}
+	s.emit(Event{Kind: KindStart, Note: ver + " nodes=" + strconv.Itoa(cfg.Nodes) +
 		" duration_ms=" + strconv.FormatInt(cfg.DurationMs, 10)})
 	for _, id := range s.peers {
 		n, err := s.newIncarnation(id)
@@ -135,6 +150,9 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 	if cfg.Workload.ProposeMeanMs > 0 {
 		s.scheduleProposal()
 	}
+	if cfg.KV.Clients > 0 {
+		s.kvStart()
+	}
 	return s, s.err
 }
 
@@ -144,7 +162,11 @@ func Run(cfg Config, trace io.Writer) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if err := s.RunUntil(cfg.DurationMs); err != nil {
+	err = s.RunUntil(cfg.DurationMs)
+	if err == nil && s.kvOn() {
+		err = s.checkLinearizable(kvLinTimeout) // K39
+	}
+	if err != nil {
 		_, cerr := s.Close() // ihlal izi diske yazılabilsin; yazım hatası yutulmaz
 		if cerr != nil && !errors.Is(err, cerr) {
 			err = errors.Join(err, cerr)
@@ -180,11 +202,23 @@ func (s *Sim) newIncarnation(id uint64) (raft.Node, error) {
 	s.sm[id-1] = smState{}
 	if d.snap.Metadata.Index > 0 {
 		snap = &pb.Snapshot{Metadata: d.snap.Metadata, Data: append([]byte(nil), d.snap.Data...)}
-		si, sh, ok := parseSmData(d.snap.Data)
-		if !ok || si != d.snap.Metadata.Index {
+		si, sh, payload, ok := parseSmData(d.snap.Data)
+		if !ok || si != d.snap.Metadata.Index || s.kvOn() != (len(payload) > 0) {
 			return nil, errors.New("sim: disk snapshot data malformed")
 		}
 		s.sm[id-1] = smState{index: si, hash: sh, snapIdx: si}
+		if s.kvOn() {
+			if err := s.kvInstall(id, payload, si); err != nil {
+				var ie *InvariantError
+				if errors.As(err, &ie) {
+					return nil, err
+				}
+				return nil, errors.New("sim: disk snapshot data malformed")
+			}
+		}
+	}
+	if s.kvOn() && s.sm[id-1].store == nil {
+		s.sm[id-1].store = kv.NewWithBugs(s.cfg.KVBugs)
 	}
 	s.inv.resetApply(id)
 	s.inv.lastApply[id-1] = d.snap.Metadata.Index
@@ -230,6 +264,7 @@ func (s *Sim) killNote(id uint64, note string) {
 	s.nodes[id-1] = nil
 	s.gen[id-1]++
 	s.armed[id-1] = armState{}
+	s.sm[id-1].waiters = nil // K37: bekleyen istekler silinir (yanıt yok → istemci zaman aşımı)
 	s.emit(Event{Node: id, Kind: KindKill, Note: note})
 }
 
@@ -326,6 +361,14 @@ func (s *Sim) handle(e event) error {
 		return s.propose()
 	case evArmKill:
 		return s.armTimeout(e)
+	case evKVOp:
+		return s.kvOp(&s.kvc[e.node-1])
+	case evKVTimeout:
+		return s.kvTimeout(e)
+	case evKVRetry:
+		return s.kvRetry(e)
+	case evKVRet:
+		s.kvDeliver(e.rep)
 	case evRevive:
 		if s.nodes[e.node-1] != nil || s.gen[e.node-1] != e.gen {
 			return nil // elle diriltildi ya da arada yeniden öldürüldü (başka ölümün olayı)
@@ -444,8 +487,14 @@ func (s *Sim) drain(id uint64) error {
 			if name, detail := s.inv.onInstall(id, r.Snapshot.Metadata.Index); name != "" {
 				return s.violate(id, n.Status().Term, name, detail)
 			}
-			if err := s.sm[id-1].install(r.Snapshot); err != nil {
+			payload, err := s.sm[id-1].install(r.Snapshot, s.kvOn())
+			if err != nil {
 				return err
+			}
+			if s.kvOn() {
+				if err := s.kvInstall(id, payload, r.Snapshot.Metadata.Index); err != nil {
+					return err
+				}
 			}
 		}
 		for _, e := range r.Committed {
@@ -454,6 +503,11 @@ func (s *Sim) drain(id uint64) error {
 				return s.violate(id, n.Status().Term, name, detail)
 			}
 			s.sm[id-1].apply(e)
+			if s.kvOn() {
+				if err := s.kvApply(id, e); err != nil {
+					return err
+				}
+			}
 		}
 		n.Advance(r)
 		if err := s.maybeCompact(id, n); err != nil {

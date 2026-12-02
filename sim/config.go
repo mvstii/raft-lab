@@ -3,11 +3,14 @@ package sim
 import (
 	"errors"
 
+	"github.com/mvstii/raft-lab/kv"
 	"github.com/mvstii/raft-lab/raft"
 )
 
 // Sınırlar (taşma ve iz boyutu koruması).
 const (
+	maxKVClients  = 16 // K33: oturum tablosu budanmaz
+	maxKVKeys     = 64
 	maxNodes      = 15
 	maxDurationMs = 86_400_000 // 24 saat
 	maxDelayMs    = 60_000
@@ -52,6 +55,17 @@ type SnapConfig struct {
 	Every uint64
 }
 
+// KVConfig sim istemci modeli (K37). Clients=0 → KV kapalı: kvStream hiç çekilmez,
+// smData 16 bayt, altın hash'ler aynı. Süreler ms; *Permille ‰ (Put = kalan).
+type KVConfig struct {
+	Clients, Keys  int
+	OpMeanMs       int64 // iki işlem arası [1, 2*mean] ms
+	TimeoutMs      int64 // yanıt gelmezse aynı seq ile sıradaki düğüme
+	RetryMs        int64 // kv_fail sonrası bekleme
+	GetPermille    int64
+	AppendPermille int64
+}
+
 // Config simülasyon yapılandırması.
 type Config struct {
 	Seed       uint64
@@ -64,6 +78,10 @@ type Config struct {
 	Snapshot SnapConfig
 	// Bugs raft.Bugs bit maskesi (K30); 0 → doğru Raft. newIncarnation raft.Config.Bugs'a iletir.
 	Bugs uint64
+	// KV istemci modeli + KV durum makinesi (K37); sıfır değer → kapalı.
+	KV KVConfig
+	// KVBugs kv.Bugs bit maskesi (K42); 0 → doğru KV. Yalnız KV açıkken anlamlı.
+	KVBugs kv.Bugs
 	// SafetyOnly yalnız hunt: I2/I3/I8/I10/I12/CommitMonotonic kapalı (K30).
 	SafetyOnly bool
 	// NewNode düğüm fabrikasıdır; nil ise raft.NewNode.
@@ -119,6 +137,34 @@ func (c Config) Validate() error {
 	case c.Snapshot.Every > 1_000_000:
 		return errors.New("sim: Snapshot.Every must be in [0,1000000]")
 	}
+	return c.validateKV()
+}
+
+// validateKV KV ayarlarını denetler (K37): Workload ile birlikte kullanılamaz.
+func (c Config) validateKV() error {
+	k := c.KV
+	switch {
+	case k.Clients < 0 || k.Clients > maxKVClients:
+		return errors.New("sim: KV.Clients must be in [0,16]")
+	case k.Clients == 0 && (k != KVConfig{} || c.KVBugs != 0):
+		return errors.New("sim: KV settings/KVBugs require KV.Clients > 0")
+	case k.Clients == 0:
+		return nil
+	case c.Workload.ProposeMeanMs > 0:
+		return errors.New("sim: KV and Workload.ProposeMeanMs are mutually exclusive")
+	case k.Keys < 1 || k.Keys > maxKVKeys:
+		return errors.New("sim: KV.Keys must be in [1,64]")
+	case k.OpMeanMs < 1 || k.OpMeanMs > maxDurationMs:
+		return errors.New("sim: KV.OpMeanMs must be in [1,86400000]")
+	case k.TimeoutMs < 1 || k.TimeoutMs > maxDurationMs:
+		return errors.New("sim: KV.TimeoutMs must be in [1,86400000]")
+	case k.RetryMs < 1 || k.RetryMs > maxDurationMs:
+		return errors.New("sim: KV.RetryMs must be in [1,86400000]")
+	case k.GetPermille < 0 || k.GetPermille > 1000 || k.AppendPermille < 0 || k.AppendPermille > 1000:
+		return errors.New("sim: KV Get/AppendPermille must be in [0,1000]")
+	case k.GetPermille+k.AppendPermille > 1000:
+		return errors.New("sim: KV GetPermille+AppendPermille must be <= 1000")
+	}
 	return nil
 }
 
@@ -160,5 +206,13 @@ func PersistCrashConfig(seed uint64) Config {
 func SnapChaosConfig(seed uint64) Config {
 	c := PersistCrashConfig(seed)
 	c.Snapshot.Every = 32
+	return c
+}
+
+// KVChaosConfig SnapChaosConfig + KV istemcileri (K37); Workload kapalı (dışlama).
+func KVChaosConfig(seed uint64) Config {
+	c := SnapChaosConfig(seed)
+	c.Workload = Workload{}
+	c.KV = KVConfig{Clients: 5, Keys: 4, OpMeanMs: 20, TimeoutMs: 400, RetryMs: 50, GetPermille: 300, AppendPermille: 300}
 	return c
 }

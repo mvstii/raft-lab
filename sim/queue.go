@@ -13,6 +13,10 @@ const (
 	evHeal
 	evPropose
 	evArmKill
+	evKVOp      // node = istemci id: yeni işlem başlat
+	evKVTimeout // node = istemci id, gen = deneme (att)
+	evKVRetry   // node = istemci id, gen = deneme (att)
+	evKVRet     // reply: planlı yanıt teslimi
 )
 
 // event simülatör olay kuyruğunun öğesi. Sıra: at, sonra seq (artan) → tamamen belirli.
@@ -24,6 +28,7 @@ type event struct {
 	gen  uint64 // evRevive: hedef düğümün ölüm nesli
 	mid  uint64 // evDeliver: mesaj kimliği (K18)
 	msg  pb.Message
+	rep  *kvReply // evKVRet
 }
 
 // eventQueue container/heap.Interface gerçeklemesi.

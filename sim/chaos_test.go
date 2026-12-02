@@ -2,9 +2,11 @@ package sim
 
 import (
 	"bytes"
+	"errors"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mvstii/raft-lab/raft"
 )
@@ -247,6 +249,54 @@ func TestSnapChaosSeeds(t *testing.T) {
 }
 
 func TestFigure8ChaosSeeds(t *testing.T) { runLogSafety(t, "figure8", Figure8Config) }
+
+// TestKVChaosSeeds (K37-K39): 1..-seeds tohum KVChaosConfig; ihlalde tohum+invariant raporlanır.
+// Sayaçlar: Dup/Stale uygulama, zaman aşımı, belirsiz (dönmemiş) işlem, porcupine ms p99.
+func TestKVChaosSeeds(t *testing.T) {
+	t.Parallel()
+	var dups, stales, timeouts, open, ops int
+	var lin []int64
+	for seed := uint64(1); seed <= uint64(*seeds); seed++ {
+		var buf bytes.Buffer
+		s, err := New(KVChaosConfig(seed), &buf)
+		if err == nil {
+			err = s.RunUntil(s.cfg.DurationMs)
+		}
+		var linMs int64
+		if err == nil {
+			t0 := time.Now()
+			err = s.checkLinearizable(kvLinTimeout)
+			linMs = time.Since(t0).Milliseconds()
+		}
+		if err != nil {
+			_, _ = s.Close()
+			var ie *InvariantError
+			if errors.As(err, &ie) {
+				t.Fatalf("KVChaos seed %d: invariant %s: %v", seed, ie.Name, err)
+			}
+			t.Fatalf("KVChaos seed %d: %v", seed, err)
+		}
+		if _, err := s.Close(); err != nil {
+			t.Fatalf("KVChaos seed %d: close: %v", seed, err)
+		}
+		lin = append(lin, linMs)
+		dups += s.kvDup
+		stales += s.kvStale
+		timeouts += bytes.Count(buf.Bytes(), []byte(`"kv_timeout"`))
+		for _, h := range s.kvh {
+			ops++
+			if h.ret < 0 {
+				open++
+			}
+		}
+	}
+	sort.Slice(lin, func(i, j int) bool { return lin[i] < lin[j] })
+	t.Logf("kvchaos seeds=%d ops=%d open=%d dup=%d stale=%d timeout=%d porcupine ms p50=%d p99=%d max=%d",
+		*seeds, ops, open, dups, stales, timeouts, percentile(lin, 50), percentile(lin, 99), lin[len(lin)-1])
+	if ops == 0 {
+		t.Fatal("kvchaos: hiç işlem yok")
+	}
+}
 
 // Hatalar durup bölünmeler iyileşince yeni öneri, sınırlı sürede tüm canlı düğümlerde uygulanır.
 func TestCommitAfterHeal(t *testing.T) {

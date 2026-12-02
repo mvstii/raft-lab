@@ -27,7 +27,7 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 | H3 | Log çoğaltma (3B), Şekil 8 testi | v0.2-kayit | ✅ PR #4, etiket v0.2-kayit |
 | H4 | Kalıcılık (3C, bbolt) + iz görüntüleyici | — | ✅ PR #6 (README/görüntüleyici tasarımı açık) |
 | H5 | Snapshot (3D), 5 bug bayrağı, gecelik 10k | — | ✅ PR #7 birleşti (README Hafta 5 metni açık) |
-| H6 | KV + porcupine (MVP sonu) | — | ☐ |
+| H6 | KV + porcupine (MVP sonu) | — | 🟡 kod adım 0-15 PR #10'da; gerçek CI gecelik koşusu (10k × 5 config) ve README açık |
 | H7 | gRPC, synctest, WSL2 netem, ReadIndex | — | ☐ |
 | H8 | README, video, blog | v1.0 | ☐ |
 
@@ -38,7 +38,7 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 | Kod lisansı | ilk açık commit | MIT | **MIT** (2026-11-30) |
 | İz formatı | 3. hf (1. haftaya çekildi) | JSONL | **JSONL** (H1 uygulandı, 2026-11-30) |
 | Proje adı | 4. hafta | raft-lab | — |
-| Ağ katmanı | 5. hafta | gRPC | — |
+| Ağ katmanı | 5. hafta | gRPC | H6'da yalnız `transport.Transport` arayüzü (K43); gerçek gRPC H7 |
 | Uzatma sırası | 7. hafta | ReadIndex → Pre-Vote | — |
 | Efor modu (Aegis) | 2026-11-30 | — | `auto` |
 | Düğüm sözleşmesi (H2) | 2026-12-01 | — | `Status() Status` ve zorunlu `Config.Rand` eklendi (K1/K3); testler önce yazıldı |
@@ -46,6 +46,7 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 | Log çoğaltma (H3, K7-K12) | 2026-12-01 | — | K7 lider no-op ekler, boş Propose red; K8 kalp atışı = MsgApp (+resp); K9 conflict-term hızlı geri sarma; K10 tek log + stabled/applied; K11 yeniden başlatmada Committed baştan oynatılır; K12 bozuk MsgApp yanıtsız yok sayılır (ayrıntı SPEC H3) |
 | Kalıcılık + iz (H4, K13-K20) | 2026-12-01 | — | K13 `storage.Store` (Save/Load/Close) + uyum paketi; K14 bbolt (meta/entries, tek tx); K15 yırtık yazma yok (tx atomik); K16 ara-drain çökmesi (kendi RNG akışı, ‰=0 → hash aynı); K17 I10 PersistBeforeSend + I2/I3 disk tabanı (disk tarafı TermMonotonic/VoteOnce); K18 iz mesaj ID (v=2, dup yeni ID + `dup=<asıl>`); K19 bayt-özdeş hızlı kodlayıcı (fuzz); K20 tek dosya görüntüleyici (CSP, innerHTML yok) |
 | Snapshot + bug bayrakları (H5, K21-K30) | 2026-12-02 | — | K21 Compact tetikleme sürücüde (`Snapshot.Every`, 0 = kapalı); K22 `Node.Compact` + `Ready.Snapshot`, tek `Save(hs,snap,ents)` → Messages → sm yükle → Committed; K23 log ofsetleri (`snap.Index+1+k`); K24 parçasız tek mesaj InstallSnapshot (iyimser next, yeniden gönderim kalp atışında); K25 MsgApp kırpılmış önek + conflict-term snap sınırında durur; K26 `Store.Save(hs,snap,ents)` atomik; K27 bolt `snap` kovası (H4 dosyası açılır); K28 snapshot'tan yeniden başlatma; K29 `KindSnapshot`, `Every=0∧Bugs=0` → hash aynı; K30 5 bug bayrağı (`raft.Bugs`) + `SafetyOnly` hunt (ayrıntı SPEC H5) |
+| KV + porcupine (H6, K31-K43) | 2026-12-03 | — | `kv/` I/O'suz durum makinesi (Put/Get/Append, client id+seq dedup), sim'de istemci modeli + koşu sonu porcupine (anahtar başına), I14-I15 + Linearizability, 2 KV bug bayrağı (`kv-no-dedup`, `kv-local-read`) birleşik hunt tablosunda, `transport.Transport` iskeleti (K43; gRPC H7); ayrıntı SPEC H6 |
 | Test süresi bütçesi (H3) | 2026-12-01 | HT=2 (V2/R2) | HT=2 YOK: darboğaz iz JSON kodlaması; tohum döngüleri `t.Parallel`, gate ~61 sn (Win). İz yazıcı hızlandırma (bayt-özdeş) → H4 |
 
 ## Plandaki tutarsızlıklar (bilinçli seçimler)
@@ -65,3 +66,4 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 - 2026-12-02: PR #5 ve #6 birleşti (H4 kod tamam). reviewer-guard düzeltmeleri 8da415b (I10 MsgVote, disk oy silme, mid nokta kapsamı, bolt Save/Load doğrulaması); fuzz 5 dk temiz; Linux CI -race yeşil. Kullanıcıda: görüntüleyiciyi tarayıcıda dene → tasarım turu (yalnız `:root`), README "Hafta 3/4" metinleri + 30 sn kayıt. Sonra: H5 SPEC (snapshot 3D, 5 bug bayrağı, gecelik 10k) `plan_03_raft.pdf`'ten.
 - 2026-12-02 (2): H5 adım 1-14 `feat/hafta5-snapshot`'ta. SnapChaos 1000 tohum: 0 ihlal, commit p50/p99 22/253 ms, ~14606 InstallSnapshot; hunt tablosu SPEC "H5 bulguları"nda (`commit-old-term` "—": eşdeğer mutant, H6+ backlog). Açık: PR, gerçek CI `workflow_dispatch` yeşil + kırmızı koşu, README Hafta 3/4/5 metinleri (kullanıcıda), görüntüleyici denemesi.
 - 2026-12-02 (3): H5 birleşti (PR #7, merge 8c4704f; reviewer-guard düzeltmeleri cf8ad2a: snapshot boyut/biçim sınırı tüm yolda). Gecelik CI doğrulandı: yeşil koşu 4×2500 tohum 0 ihlal (~2 dk) + hunt 10000 yeşil; kırmızı koşu (geçici bayraklı dal) artifact (`fail.txt` + iz) ve issue yolunu çalıştırdı, dal/issue temizlendi. Etiket atılmadı (H5 etiketi "—"). Backlog: nightly.yml action SHA sabitleme, safetyOnly'de I12 hata sınıflaması, commit-old-term yönlendirilmiş sim senaryosu (SPEC "H5 bulguları"). Kullanıcıda: README Hafta 3/4/5 + yol haritası tablosu H5 satırı, görüntüleyici denemesi + `:root` tasarım turu, 30 sn kayıt. Sıradaki: H6 SPEC (KV + porcupine, MVP sonu) `plan_03_raft.pdf`'ten.
+- 2026-12-03: H6 adım 0-15 PR #10'da (reviewer-guard kritik yok; uyarılar SPEC "H6 bulguları" backlog'unda). KVChaos 1000 tohum: 0 ihlal, porcupine doğrusal; hunt: kv-no-dedup 298/300, kv-local-read 33/300. Açık: gerçek CI gecelik (workflow_dispatch) yeşil, README Hafta 6 (kullanıcıda). Sıradaki: H7 (gRPC `transport/grpc`, raftd ağı, ReadIndex).
