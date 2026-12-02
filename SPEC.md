@@ -84,3 +84,9 @@ S client id doğrulanmaz (sahte client id başka oturumu ezer) → H7 kimlik do�
 - [ ] `go test ./sim -run KVChaos -seeds=1000` 0 ihlal, porcupine Ok (Unknown 0); gecelik 10k × 5 config bir kez yeşil (workflow_dispatch) → README.
 - [ ] Hunt tablosunda `kv-no-dedup` bulundu (DedupOnce); `kv-local-read` bulundu veya dürüstçe "—"; `bugSeeds` yeşil.
 - [ ] THIRD_PARTY.md güncel; `transport` iskeleti derleniyor; PROJE.md güncel; PR → main.
+
+## H6 bulguları
+- KVChaos 1000 tohum (yerel): 0 ihlal, porcupine hepsi doğrusal (Unknown 0); 43 sn; 677120 işlem, 3571 açık (dönmemiş) işlem; Dup=59340, timeout=18925; porcupine tohum başına p50/p99/max 1/11/39 ms. Stale sayacı bu konfigürasyonda 0 (tetiklenmiyor; Stale yolu birim testlerle kapsanır).
+- Gecelik süre (adım 15): 5 config × 100 tohum yerelde ~9 sn → parça başına 2500 tohum ~4 dk tahmini; 170 dk sınırının çok altında, V4 parça sayısı 4 kalır (matrix değişmedi, nightly.yml yalnız adım adı güncellendi). `hunt` işi `raftsim -hunt 10000 -bug all` ile birleşik tabloyu (kv-no-dedup, kv-local-read dahil) zaten çağırıyor.
+- Hunt `-hunt 300`: kv-no-dedup → DedupOnce 298/300 tohumda; kv-local-read → Linearizability 33/300 (R5: yalnız bölünme + istemci zamanlaması ile nadir).
+- kv-no-dedup'ın kaçırdığı 2 tohum: 91 ve 292. Bu tohumlarda koşu boyunca hiç yinelenen (Dup) uygulama oluşmuyor (kvDup=0; yeniden deneme çifte girdi üretmemiş), yani hata hiç tetiklenmediği için yakalanamıyor; bu, bayrağın yanlış-negatifi değil iş yükünün tesadüfü sayıldı (tetiklenmeme nedeni sayaçla doğrulandı, tohum izi ayrıca incelenmedi).

@@ -40,7 +40,7 @@ jobs:
             exit 1
           fi
           echo "SEEDS=$SEEDS" >> "$GITHUB_ENV"
-      - name: gecelik tarama (Chaos, Figure8, PersistCrash, SnapChaos)
+      - name: gecelik tarama (Chaos, Figure8, PersistCrash, SnapChaos, KVChaos)
         run: |
           mkdir -p "$NIGHTLY_OUT"
           go test ./sim -run 'TestNightly$' -nightly \
