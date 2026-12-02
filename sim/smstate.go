@@ -2,7 +2,9 @@ package sim
 
 import (
 	"errors"
+	"slices"
 
+	"github.com/mvstii/raft-lab/kv"
 	"github.com/mvstii/raft-lab/raft"
 	pb "github.com/mvstii/raft-lab/raft/raftpb"
 )
@@ -11,6 +13,17 @@ import (
 // snapIdx: bu enkarnasyonda bilinen en son snapshot indeksi (Compact tetikleyicisi).
 type smState struct {
 	index, hash, snapIdx uint64
+	store                *kv.Store // KV açıkken (K31); enkarnasyonla sıfırlanır
+	waiters              []waiter  // idx'e göre sıralı bekleyen istek kayıtları (K37)
+}
+
+// addWaiter w'yi idx'e göre sıralı ekler; eşit idx'te sonra gelen sonraya (kararlı).
+func (m *smState) addWaiter(w waiter) {
+	i := len(m.waiters)
+	for i > 0 && m.waiters[i-1].idx > w.idx {
+		i--
+	}
+	m.waiters = slices.Insert(m.waiters, i, w)
 }
 
 func (m *smState) apply(e raft.Entry) {

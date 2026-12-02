@@ -26,6 +26,12 @@ const (
 	KindViolation = "violation"
 	KindPropose   = "propose"
 	KindSnapshot  = "snapshot"
+
+	// KV istemci olayları (K40). Değer ize yazılmaz; yalnız uzunluk.
+	KindKVCall    = "kv_call"
+	KindKVRet     = "kv_ret"
+	KindKVFail    = "kv_fail"
+	KindKVTimeout = "kv_timeout"
 )
 
 // Event bir iz satırıdır. Alan sırası bayt çıktısını belirler. Tohum, zaman

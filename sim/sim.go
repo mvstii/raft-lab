@@ -64,6 +64,9 @@ type Sim struct {
 	workRng  *rand.Rand
 	drainRng *rand.Rand
 	kvRng    *rand.Rand // K37: yalnız KV açıkken oluşur (kapalıyken hiç çekilmez)
+	kvc      []kvClient // K37: istemciler (KV kapalıyken nil)
+	kvh      []histOp   // K38: sanal zamanlı geçmiş
+	kvClock  uint64     // call/ret olay sayacı
 	armed    []armState // K16: silahlı (ara-drain çökecek) düğümler
 	propN    uint64     // öneri deneme sayacı (Data = p<propN>)
 	part     []bool     // aktif bölünmede azınlık tarafı (indeks id-1); nil → yok
@@ -119,7 +122,11 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 	for id := uint64(1); id <= uint64(cfg.Nodes); id++ {
 		s.peers = append(s.peers, id)
 	}
-	s.emit(Event{Kind: KindStart, Note: "v=2 nodes=" + strconv.Itoa(cfg.Nodes) +
+	ver := "v=2"
+	if cfg.KV.Clients > 0 {
+		ver = "v=3 kv=1" // K40: KV açıkken eklemeli sürüm; kapalıyken v=2 (hash aynı)
+	}
+	s.emit(Event{Kind: KindStart, Note: ver + " nodes=" + strconv.Itoa(cfg.Nodes) +
 		" duration_ms=" + strconv.FormatInt(cfg.DurationMs, 10)})
 	for _, id := range s.peers {
 		n, err := s.newIncarnation(id)
@@ -139,6 +146,9 @@ func New(cfg Config, trace io.Writer) (*Sim, error) {
 	}
 	if cfg.Workload.ProposeMeanMs > 0 {
 		s.scheduleProposal()
+	}
+	if cfg.KV.Clients > 0 {
+		s.kvStart()
 	}
 	return s, s.err
 }
@@ -235,6 +245,7 @@ func (s *Sim) killNote(id uint64, note string) {
 	s.nodes[id-1] = nil
 	s.gen[id-1]++
 	s.armed[id-1] = armState{}
+	s.sm[id-1].waiters = nil // K37: bekleyen istekler silinir (yanıt yok → istemci zaman aşımı)
 	s.emit(Event{Node: id, Kind: KindKill, Note: note})
 }
 
@@ -331,6 +342,14 @@ func (s *Sim) handle(e event) error {
 		return s.propose()
 	case evArmKill:
 		return s.armTimeout(e)
+	case evKVOp:
+		return s.kvOp(&s.kvc[e.node-1])
+	case evKVTimeout:
+		return s.kvTimeout(e)
+	case evKVRetry:
+		return s.kvRetry(e)
+	case evKVRet:
+		s.kvDeliver(e.rep)
 	case evRevive:
 		if s.nodes[e.node-1] != nil || s.gen[e.node-1] != e.gen {
 			return nil // elle diriltildi ya da arada yeniden öldürüldü (başka ölümün olayı)
