@@ -17,7 +17,8 @@ type cluster struct {
 	disks   []*cdisk
 	cuts    map[[2]uint64]bool
 	queue   []pb.Message
-	applied [][]Entry // düğüm başına, tüm enkarnasyonlar boyunca uygulananlar
+	applied [][]Entry     // düğüm başına, tüm enkarnasyonlar boyunca uygulananlar
+	reads   [][]ReadState // düğüm başına yayınlanan ReadState'ler
 }
 
 type cdisk struct {
@@ -36,7 +37,7 @@ func (d *cdisk) save(r Ready) {
 
 func newCluster(t *testing.T, n int) *cluster {
 	c := &cluster{t: t, n: n, nodes: make([]Node, n), disks: make([]*cdisk, n),
-		cuts: map[[2]uint64]bool{}, applied: make([][]Entry, n)}
+		cuts: map[[2]uint64]bool{}, applied: make([][]Entry, n), reads: make([][]ReadState, n)}
 	for i := range c.disks {
 		c.disks[i] = &cdisk{}
 		c.boot(uint64(i + 1))
@@ -69,6 +70,7 @@ func (c *cluster) drain(id uint64) {
 		c.disks[id-1].save(r)
 		c.queue = append(c.queue, r.Messages...)
 		c.applied[id-1] = append(c.applied[id-1], r.Committed...)
+		c.reads[id-1] = append(c.reads[id-1], r.ReadStates...)
 		n.Advance(r)
 	}
 	c.t.Fatalf("node %d: Ready did not converge", id)

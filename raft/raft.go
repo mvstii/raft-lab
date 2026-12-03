@@ -23,14 +23,28 @@ type node struct {
 	state                             StateType
 	lead                              uint64
 	rand                              Rand
-	bugs                              Bugs        // K30
-	votes                             []int8      // peer indeksli: 0 yok, 1 kabul, -1 red
-	next, match                       []uint64    // lider: peer indeksli ilerleme (K8)
-	readStates                        []ReadState // onaylı, Advance'e kadar Ready'de kalır (K45)
+	bugs                              Bugs          // K30
+	votes                             []int8        // peer indeksli: 0 yok, 1 kabul, -1 red
+	next, match                       []uint64      // lider: peer indeksli ilerleme (K8)
+	readStates                        []ReadState   // onaylı, Advance'e kadar Ready'de kalır (K45)
+	readSeq                           uint64        // ReadIndex turu: düğüm ömrü boyunca monoton, kalıcı değil (K46)
+	ackSeq                            []uint64      // lider: peer indeksli, yankılanan en büyük tur
+	reads                             []pendingRead // lider: onay bekleyenler (FIFO, seq artan)
 }
 
-// ReadIndex henüz hiçbir isteği kabul etmez (iskelet; K46 sonraki adım).
-func (n *node) ReadIndex(uint64) bool { return false }
+// ReadIndex (§6.4) o anki commit'i okuma indeksi olarak kaydeder ve yeni bir kalp
+// atışı turu başlatır. Lider değilse veya kendi teriminde commit yoksa false (V6).
+// Onay Ready.ReadStates ile gelir; liderlik kaybında bekleyen istek sessizce düşer.
+func (n *node) ReadIndex(ctx uint64) bool {
+	if n.state != StateLeader || n.term(n.hs.Commit) != n.hs.Term {
+		return false
+	}
+	n.readSeq++
+	n.reads = append(n.reads, pendingRead{ReadState{Index: n.hs.Commit, Ctx: ctx}, n.readSeq})
+	n.bcastAppend()
+	n.releaseReads() // tek düğüm: çoğunluk kendisi
+	return true
+}
 
 func (n *node) Step(m pb.Message) error {
 	if m.Type == pb.MsgNone {

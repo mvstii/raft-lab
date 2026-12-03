@@ -8,6 +8,12 @@ import (
 
 // Log çoğaltma, lider tarafı (Raft §5.3, §5.4.2).
 
+// pendingRead liderlik onayı bekleyen bir ReadIndex isteğidir (K46).
+type pendingRead struct {
+	ReadState
+	seq uint64 // isteğin turu; çoğunluk ≥ seq yankılayınca onaylanır
+}
+
 // becomeLeader next'i no-op'tan önceki lastIndex+1'e kurar (ilk MsgApp no-op'u da
 // taşır), K7 gereği term'in no-op girdisini ekler.
 func (n *node) becomeLeader() {
@@ -17,6 +23,7 @@ func (n *node) becomeLeader() {
 	n.votes = nil
 	n.next = make([]uint64, len(n.peers))
 	n.match = make([]uint64, len(n.peers))
+	n.ackSeq = make([]uint64, len(n.peers))
 	for i := range n.next {
 		n.next[i] = n.lastIndex() + 1
 	}
@@ -57,6 +64,24 @@ func (n *node) maybeCommit() bool {
 	return false
 }
 
+// releaseReads çoğunluğun (kendisi = readSeq) onayladığı turlardaki bekleyen
+// okumaları FIFO sırayla ReadStates'e taşır (K46).
+func (n *node) releaseReads() {
+	if len(n.reads) == 0 {
+		return
+	}
+	sorted := append([]uint64(nil), n.ackSeq...)
+	sorted[n.peerIndex(n.id)] = n.readSeq
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	q := len(n.peers)/2 + 1
+	acked := sorted[len(sorted)-q]
+	k := 0
+	for ; k < len(n.reads) && n.reads[k].seq <= acked; k++ {
+		n.readStates = append(n.readStates, n.reads[k].ReadState)
+	}
+	n.reads = n.reads[k:]
+}
+
 const maxAppBatch = 64
 
 // bcastAppend her peer'e MsgApp yollar (K8: kalp atışı ve çoğaltma tek mesaj).
@@ -73,7 +98,7 @@ func (n *node) sendAppend(i int) {
 	prev := n.next[i] - 1
 	if prev < n.snap.Index { // gereken önek kırpılmış: parçasız snapshot (K24)
 		n.msgs = append(n.msgs, pb.Message{Type: pb.MsgSnap, From: n.id, To: n.peers[i], Term: n.hs.Term,
-			Index: n.snap.Index, Commit: n.hs.Commit,
+			Index: n.snap.Index, Commit: n.hs.Commit, Context: n.readSeq,
 			Snapshot: &Snapshot{Metadata: n.snap, Data: append([]byte(nil), n.snapData...)}})
 		n.next[i] = n.snap.Index + 1 // iyimser; yanıt gelmezse kalp atışı geri sarar
 		return
@@ -87,7 +112,7 @@ func (n *node) sendAppend(i int) {
 		es = append(es, n.log[prev-n.snap.Index:hi-n.snap.Index]...)
 	}
 	n.msgs = append(n.msgs, pb.Message{Type: pb.MsgApp, From: n.id, To: n.peers[i], Term: n.hs.Term,
-		LogTerm: n.term(prev), Index: prev, Entries: es, Commit: n.hs.Commit})
+		LogTerm: n.term(prev), Index: prev, Entries: es, Commit: n.hs.Commit, Context: n.readSeq})
 }
 
 // handleAppend follower tarafı (§5.3). m.Term == n.hs.Term varsayılır (düşük term
@@ -106,7 +131,7 @@ func (n *node) handleAppend(m pb.Message) {
 		n.lead = m.From
 		n.resetElectionTimer()
 	}
-	resp := pb.Message{Type: pb.MsgAppResp, From: n.id, To: m.From, Term: n.hs.Term}
+	resp := pb.Message{Type: pb.MsgAppResp, From: n.id, To: m.From, Term: n.hs.Term, Context: m.Context}
 	if m.Index < n.snap.Index { // önek zaten snapshot'ta: başarı, ack = commit (K25)
 		resp.Index = n.hs.Commit
 		n.msgs = append(n.msgs, resp)
@@ -157,6 +182,11 @@ func (n *node) handleAppendResp(m pb.Message) {
 		return
 	}
 	i := n.peerIndex(m.From)
+	// Aynı term'deki her yanıt (red dahil) liderlik onayıdır; erken dönüşlerden önce say (K46).
+	if m.Context > n.ackSeq[i] {
+		n.ackSeq[i] = m.Context
+		n.releaseReads()
+	}
 	if !m.Reject {
 		if m.Index > n.lastIndex() || m.Index <= n.match[i] {
 			return
