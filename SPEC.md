@@ -39,7 +39,7 @@ Dal `feat/hafta7-ag` (main'den). Bağlam: `PROJE.md` (değişmez kurallar + K1-K
 9. - [x] **raftd/raftctl**: `cmd/raftd/main.go:9-12` bayraklar (`-id -peers -listen -data -read=log|readindex`), SIGINT → K47 kapanış; `cmd/raftctl` put/get/status. H6 (c): raftd'nin `kv.NewWithBugs/SetBugs` çağırmadığını denetleyen test.
 9b. - [x] **Anında çoğaltma** (K54): `raft/replication.go`, `raft/election.go` (kalp atışı), `raft/node.go` Config; `sim/config.go` EagerChaos; `server/server.go` Config; `cmd/raftd/main.go`. Testler: `raft/eager_test.go`, `sim/eager_test.go`, `server/eager_test.go`.
 10. - [x] **raftbench** (K51) + Windows ölçümü → "H7 bulguları".
-11. - [ ] **netem** `scripts/netem/` Dockerfile (golang + iproute2) + betik; V3 doğrula; netem altında failover/yazma; `-race` konteynerde.
+11. - [x] **netem** (netem altında failover p99 hedefi TUTMADI, bkz. H7 bulguları adım 11) `scripts/netem/` Dockerfile (golang + iproute2) + betik; V3 doğrula; netem altında failover/yazma; `-race` konteynerde.
 12. - [ ] *(vakit kalırsa)* Pre-Vote K53.
 13. - [ ] **CI/belgeler**: `.github/workflows/ci.yml:26-29` (race yeni paketleri kapsar; ağ testleri süresi ölçülür), PROJE.md H7 + K44-K53 + "Uzatma sırası" kararı, README Hafta 7 (kullanıcı).
 
@@ -126,3 +126,44 @@ Hedef p99 < 2 sn Windows'ta tuttu (en yakın sıra yüzdeliği: n=20 için p99 =
 - Ölçümlerde süreç hatası/paniği görülmedi (raftbench günlükleri ve beklenmeyen çıkışı denetler). Her koşuda başlatılan ve Wait ile beklenen süreç sayısı eşit (failover 25/25, her write kümesi 5/5). Sistem süreç listesiyle ayrıca doğrulama yapılmadı (kullanıcı kararı).
 - Sapmalar: fsync alt komutu K51'de yoktu; ctl'ye yeniden denemeyi saymak için Attempts eklendi; write için -d varsayılanı 10 sn, ölçümde 20 sn. Docker/netem tablosu adım 11'de.
 - Kalan riskler: raftbench zorla öldürülürse (ikinci Ctrl+C, TerminateProcess) çocuklar açık kalır (Windows job object yok); port seçiminde küçük yarış payı.
+
+### Adım 11: netem (Docker) ölçümü ve -race (2026-12-03)
+Koşul: Docker Desktop, linux server 29.9.2, imaj golang:1.27.4 + iproute2 + iputils-ping, çekirdek 6.18.58.1-microsoft-standard-WSL2 (V3'teki "LinuxKit" değil). Konteynerler `--rm --network none`, yalnız netem koşusunda `--cap-add NET_ADMIN`; depo imaja kopyalanır (beyaz liste), bağlama yok. 5 raftd + yük üreteci tek konteynerde, veri dizini konteyner dosya sistemi, fsync açık. Makine bilgisi: kullanıcı ekleyecek. Her tablo tek koşudur.
+
+Komutlar: `bash scripts/netem/run.sh build|base|netem|race`. netem: `tc qdisc add dev lo root netem delay 50ms 20ms loss 2%`; içeride `raftbench failover -n 20` ve `raftbench write -c 1,16,64,256 -d 20s -warmup 3s` (netem'de ikisine de `-status-timeout 1s`).
+
+V3 doğrulandı: önce `qdisc noqueue`; sonra `qdisc netem 8001: root refcnt 2 limit 1000 delay 50ms  20ms loss 2% seed ...`; koşu sonunda `Sent 253743 pkt (dropped 5539)` (≈%2,1).
+
+| ping 127.0.0.1, 100 paket | kayıp | rtt min / avg / max / mdev (ms) |
+|---|---|---|
+| netem yok | %0 | 0,024 / 0,040 / 0,275 / 0,025 |
+| netem | %2 | 66,6 / 98,7 / 131,7 / 16,7 |
+
+| failover n=20, kill → ... | netem yok p50 / p99=max | netem p50 / p99=max |
+|---|---|---|
+| yeni liderde Put commit | 536 ms / 742 ms | 1252 ms / **2346 ms** |
+| yeni lider görülür | 530 ms / 737 ms | 959 ms / 2106 ms |
+
+**Hedef p99 < 2 sn netem altında TUTMADI** (2,35 sn; 20 denemenin 5'i 2 sn üstü: 2,14 / 2,16 / 2,18 / 2,23 / 2,35; hepsi commit etti, başarısız Put 0). Ayar değiştirilmedi, koşu tekrarlanmadı. Kök neden hipotezi (iz/günlükle doğrulanmadı):
+- Terimin 2 arttığı 5 deneme (4, 5, 6, 17, 20; commit 1,80-2,23 sn) en az bir sonuçsuz seçim turuna işaret eder (bölünmüş oy veya kayıp oy iletisi); her tur 500-990 ms zaman aşımı daha ekler. RTT ~99 ms rakip adayların çakışma penceresini büyütür. 2 sn üstü 5 denemenin 4'ü bunlardandır; 19. deneme terim +1 ile 2,35 sn (nedeni bilinmiyor).
+- Ölçüm yükü dahildir: Status yoklaması sıralıdır (4 düğüm × ~1 RTT, tur başına ~400 ms'ye kadar) ve netem istemci trafiğini de geciktirir; görülme → commit farkı netem'de deneme başına ~0,2-0,34 sn, netem yokken ~5 ms. Sunucu içi seçim süresi ayrıca ölçülmedi.
+- Aday çareler (denenmedi): Pre-Vote tek başına bölünmüş oyu gidermez; seçim aralığını RTT'ye göre genişletmek/ayarlamak ve raftbench'te paralel yoklama ayrı ölçüm ister.
+
+| write 16 B, 20 sn | netem yok: yazma/sn, p50 / p99 / max ms | netem: yazma/sn, p50 / p99 / max ms | netem yeniden denenen / başarısız |
+|---|---|---|---|
+| c=1 | 122; 7,91 / 12,5 / 22,6 | 4 (80 işlem); 220 / 675 / 675 | 0 / 0 |
+| c=16 | 935; 16,2 / 28,7 / 98,8 | 61; 242 / 642 / 709 | 0 / 0 |
+| c=64 | 3372; 17,7 / 44,2 / 142 | 241; 242 / 648 / 985 | 1 / 0 |
+| c=256 | 6151; 37,8 / 119 / 193 | 467; 501 / 893 / 997 | 53 / 0 |
+
+Netem yokken yeniden denenen / başarısız her c'de 0 / 0. Her c boyunca terim 1.
+
+| fsync tabanı, konteyner | batch=1: Save/sn, p50 / p99 | batch=64: Save/sn (girdi/sn), p50 / p99 |
+|---|---|---|
+| netem yok koşusu | 547; 1,76 / 3,79 ms | 327 (20902); 3,10 / 4,83 ms |
+| netem koşusu | 690; 1,38 / 3,09 ms | 359 (23002); 2,70 / 4,78 ms |
+
+- K54 notu (RTT ~99 ms > kalp atışı 50 ms): c=1/16/64'te p50 220-242 ms neredeyse sabit, hız c ile doğrusal artar (4 → 61 → 241/sn); taban istemci RTT + çoğaltma RTT ≈ 197 ms, kalan ~23-45 ms çıkarımla fsync + gönderim bekleme. c=256'da (birikme ≥ 64) hız yalnız 1,9 kat artıp 467/sn, p50 iki katı: eş başına tek uçuş × ≤64 girdi için kaba tavan 64 / 0,099 s ≈ 650/sn ile uyumlu (çıkarım; ileti başına ölçülmedi). EagerAppend kapalı karşılaştırması yok (raftd bayrağı yok), yani K54'ün netem altındaki kazancı ayrıca ölçülmedi.
+- `-race`: konteynerde `go test -race -count=1 ./...` tüm paketler ok, yarış raporu yok (sim 150 sn, transport/grpc 21 sn).
+- Sapmalar: raftbench'e `-status-timeout` bayrağı (varsayılan 100 ms aynı; netem RTT'si bu sınırda) SPEC adım 11 hedef listesinde yoktu; K51'e ek c=256; `--network none`. V5/V7 değişmedi.
+- Kalan riskler: tek koşu, n=20'de p99 = max; netem tohumu rastgele (tekrar farklı sayı verir); apt paketleri ve temel imaj özeti sabitlenmedi; konteynerde root.

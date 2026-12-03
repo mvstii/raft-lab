@@ -20,12 +20,14 @@ import (
 )
 
 const (
-	nodes       = 5
-	pollEvery   = 10 * time.Millisecond // K51
-	statusLimit = 100 * time.Millisecond
-	exitLimit   = 10 * time.Second
-	readyLimit  = 30 * time.Second
+	nodes      = 5
+	pollEvery  = 10 * time.Millisecond // K51
+	exitLimit  = 10 * time.Second
+	readyLimit = 30 * time.Second
 )
+
+// statusLimit Status RPC sınırıdır; -status-timeout ile değişir.
+var statusLimit = 100 * time.Millisecond
 
 type logBuffer struct {
 	mu sync.Mutex

@@ -42,11 +42,12 @@ import (
 const valueSize = 16 // K51
 
 type options struct {
-	mode        string
-	n           int
-	clients     []int
-	d, warmup   time.Duration
-	data, raftd string
+	mode          string
+	n             int
+	clients       []int
+	d, warmup     time.Duration
+	data, raftd   string
+	statusTimeout time.Duration
 }
 
 func parseArgs(args []string, errw io.Writer) (options, error) {
@@ -59,6 +60,7 @@ func parseArgs(args []string, errw io.Writer) (options, error) {
 	fs.SetOutput(errw)
 	fs.StringVar(&o.data, "data", "", "root for the temporary data directory (default: system temp)")
 	fs.StringVar(&o.raftd, "raftd", "", "raftd binary (default: go build)")
+	fs.DurationVar(&o.statusTimeout, "status-timeout", statusLimit, "per-node Status RPC timeout (raise above the RTT under netem)")
 	list := ""
 	switch o.mode {
 	case "failover":
@@ -82,6 +84,8 @@ func parseArgs(args []string, errw io.Writer) (options, error) {
 		return o, errors.New("-n must be positive")
 	case o.mode != "failover" && o.d <= 0:
 		return o, errors.New("-d must be positive")
+	case o.statusTimeout <= 0:
+		return o, errors.New("-status-timeout must be positive")
 	case o.warmup < 0:
 		return o, errors.New("-warmup must not be negative")
 	}
@@ -163,6 +167,7 @@ func bench(ctx context.Context, o options, out io.Writer) (err error) {
 			return fmt.Errorf("build raftd: %w: %s", err, msg)
 		}
 	}
+	statusLimit = o.statusTimeout
 	if o.mode == "failover" {
 		return withCluster(o.raftd, filepath.Join(tmp, "failover"), out, func(c *cluster) error {
 			return failover(ctx, c, o.n, out)

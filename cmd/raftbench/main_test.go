@@ -38,10 +38,16 @@ func TestParse(t *testing.T) {
 		t.Fatalf("%+v %v", o, err)
 	}
 	o, err = parseArgs([]string{"failover"}, io.Discard)
-	if err != nil || o.n != 20 {
+	if err != nil || o.n != 20 || o.statusTimeout != 100*time.Millisecond {
+		t.Fatalf("%+v %v", o, err)
+	}
+	// Netem altında RTT ~100 ms: Status sınırı ayarlanabilir olmalı.
+	o, err = parseArgs([]string{"write", "-status-timeout", "1s"}, io.Discard)
+	if err != nil || o.statusTimeout != time.Second {
 		t.Fatalf("%+v %v", o, err)
 	}
 	for _, args := range [][]string{
+		{"failover", "-status-timeout", "0s"},
 		nil, {"bogus"}, {"write", "-c", "0"}, {"write", "-c", "x"}, {"write", "-c", ""},
 		{"write", "-d", "0s"}, {"failover", "-n", "0"}, {"failover", "extra"},
 	} {
