@@ -34,7 +34,7 @@ Dal `feat/hafta7-ag` (main'den). Bağlam: `PROJE.md` (değişmez kurallar + K1-K
 5. - [x] **wire** (K44): `transport/grpc/wire/` encode/decode + `FuzzDecode` + round-trip + dynamicpb uyum testi; `wire/raft.proto` belge.
 6. - [x] **gRPC transport** (K48-K49): `transport/grpc/doc.go:1-11` → gerçek paket (codec, ServiceDesc `Raft.Stream`, `KV.Do`, `Status`); `transport/transport.go:16-20` arayüzü korunur. Test: 3 uç loopback, eş kapat/aç → yeniden bağlanma, 73 MiB mesaj reddi, sızıntı.
 7. - [x] **Sürücü** (K47, K50): `server/` + `fakeTransport`; synctest: 5 düğüm seçim <1 sn sanal, lider kesilince <2 sn, yavaş eş sürücüyü bloklamaz, kapanışta balon temiz, toplulaştırma (Save çağrı sayısı < öneri sayısı).
-8. - [ ] **synctest+grpc denemesi** (1 saat kutu) → sonucu "H7 bulguları"na.
+8. - [x] **synctest+grpc denemesi** (1 saat kutu) → sonucu "H7 bulguları"na.
 9. - [ ] **raftd/raftctl**: `cmd/raftd/main.go:9-12` bayraklar (`-id -peers -listen -data -read=log|readindex`), SIGINT → K47 kapanış; `cmd/raftctl` put/get/status. H6 (c): raftd'nin `kv.NewWithBugs/SetBugs` çağırmadığını denetleyen test.
 10. - [ ] **raftbench** (K51) + Windows ölçümü → "H7 bulguları".
 11. - [ ] **netem** `scripts/netem/` Dockerfile (golang + iproute2) + betik; V3 doğrula; netem altında failover/yazma; `-race` konteynerde.
@@ -89,3 +89,4 @@ S kimlik doğrulama yok: eş From'u ve client id taklit edilebilir → yalnız l
 - Adım 7: sürücü sınırları: tur başına en çok 256 girdi ve 4 MiB, bekleyen okuma/yazma 4096 (aşımda ErrOverloaded; gRPC üzerinden Unknown), onaylanmamış ReadIndex turu 8, ctx biten waiter sonraki tıkta düşer; ağdan geçersiz ileti (bozuk snapshot yükü dahil) çekirdeğe girmeden düşer. Kapanışta API dinleyicisi Server.Attach ile bağlanır (raftd, adım 9). applied < ReadState.Index bekleme yolu sahte Node ile sınandı (girdi ve snapshot).
 - Adım 7 bulgusu (adım 10 öncesi karar gerekir): çekirdekte Propose ve başarı ackı MsgApp tetiklemiyor; çoğaltma yalnız kalp atışıyla (50 ms, eş başına 64 girdi). Sıralı yazma ~50 ms, tavan kabaca 1280 yazma/sn; 5-20k hedefi raft çekirdeğinde değişiklik ister (adım 7 kapsamı dışı, dokunulmadı).
 - Adım 7 açık risk: azınlık liderinde iptal edilen yazmalar yer açtıkça yeni öneriler loga eklenir (çekirdek logu yüksek term görülene dek sınırsız büyüyebilir).
+- Adım 8 (denendi): synctest balonunda grpc v1.85.0 + net.Pipe (elle Listener, WithContextDialer, grpc health servisi, unary çağrılar, aralarda sanal bekleme) Windows'ta count=20 yeşil. race ve count=100 sonucu YOK; Raft.Stream ve kendi Transport'umuz denenmedi (New yalnız TCP dinler). K50 B planı geçerli: transport testleri gerçek loopback + gerçek zaman; deneme kodu commit edilmez.
