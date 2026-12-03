@@ -31,7 +31,7 @@ Dal `feat/hafta7-ag` (main'den). Bağlam: `PROJE.md` (değişmez kurallar + K1-K
 2. - [x] **ReadIndex çekirdek** (K46): `raft/replication.go:72-91` (Context), `raft/replication.go:96-140` + `raft/snapshot.go:58` (yankı), `raft/replication.go:155-167` (ack, erken dönüşten önce), `raft/replication.go:13-25` ve `raft/election.go:26-60` (sıfırla/sil). Test `raft/readindex_test.go`: Uç Durumlar tablosu. Risk: ack kaydını `m.Index <= match` erken dönüşünden sonra koymak → kalp atışı ackları kaybolur.
 3. - [x] **Bayrak** `raft/bugs.go:7-33` BugReadNoQuorum + birim testi; `AllBugs` güncel.
 4. - [x] **Sim** (K52): `sim/config.go:60-67`, `sim/config.go:144-169`, `sim/config.go:213-218`; `sim/kvclient.go:124-166` Get yolu (kv-local-read `sim/kvclient.go:147` aynen); `sim/sim.go:500-512` ReadStates; `sim/hunt.go:42-85` yönlendirme; `sim/nightly_test.go:24-28` 6. config; `TestKVReadChaosSeeds` 1000 tohum + `TestGoldenHashKVReadSeed1`. Risk: ReadState'in applied'dan önce yanıtlanması → sahte "doğrusal değil".
-5. - [ ] **wire** (K44): `transport/grpc/wire/` encode/decode + `FuzzDecode` + round-trip + dynamicpb uyum testi; `wire/raft.proto` belge.
+5. - [x] **wire** (K44): `transport/grpc/wire/` encode/decode + `FuzzDecode` + round-trip + dynamicpb uyum testi; `wire/raft.proto` belge.
 6. - [ ] **gRPC transport** (K48-K49): `transport/grpc/doc.go:1-11` → gerçek paket (codec, ServiceDesc `Raft.Stream`, `KV.Do`, `Status`); `transport/transport.go:16-20` arayüzü korunur. Test: 3 uç loopback, eş kapat/aç → yeniden bağlanma, 73 MiB mesaj reddi, sızıntı.
 7. - [ ] **Sürücü** (K47, K50): `server/` + `fakeTransport`; synctest: 5 düğüm seçim <1 sn sanal, lider kesilince <2 sn, yavaş eş sürücüyü bloklamaz, kapanışta balon temiz, toplulaştırma (Save çağrı sayısı < öneri sayısı).
 8. - [ ] **synctest+grpc denemesi** (1 saat kutu) → sonucu "H7 bulguları"na.
@@ -79,6 +79,7 @@ S kimlik doğrulama yok: eş From'u ve client id taklit edilebilir → yalnız l
 
 ## H7 bulguları
 (ölçümler adım 8, 10, 11'de buraya)
+- Adım 5: FuzzDecode (dynamicpb farksal) 60 sn, 2,86 M koşu temiz. KV yanıt değeri sınırı MaxStateBytes (Append değeri MaxValueBytes'ı aşabilir) → adım 6/9 istemci alma sınırı buna göre ele alınmalı. Bilinen alanda yanlış wire tipi hata (protobuf bilinmeyen sayardı); gömülü mesaj tekrarı protobuf gibi birleşir; mesaj türü/op/client/seq anlamsal denetimi sürücünün işi.
 - Adım 0: V1 `go doc` ile doğrulandı (`ForceServerCodecV2`, `encoding.CodecV2`, `CallContentSubtype`, elle `ServiceDesc/StreamDesc`, `Max(Call)RecvMsgSize`; `ForceServerCodecV2` "EXPERIMENTAL" işaretli). `golang.org/x/sys` v0.45.0 → v0.48.0 yükseldi.
 - Adım 2 (adım 7'ye devir): azınlık liderinde bekleyen okumalar yüksek term görülene dek sınırsız birikir; her `ReadIndex` bir `bcastAppend` üretir (geride kalan eşe 64 girdi/MsgSnap tekrarı) → sürücü bekleyen okumayı sınırlamalı ve bir turda toplulaştırmalı. Gönderilmemiş turu taşıyan ack sayılmaz (795924e).
 - Adım 4 (Windows, 1000 tohum): KVReadChaos 0 ihlal + doğrusal; işlem 724215, dönmeyen 3520, dup 45205, stale 0, zaman aşımı 17544, ReadIndex ile yanıtlanan okuma 217004, porcupine ms p50=0 p99=1 max=10. Aynı koşuda KVChaos: işlem 677120, dönmeyen 3571, dup 59340, zaman aşımı 18925, porcupine ms p99=2 max=10.

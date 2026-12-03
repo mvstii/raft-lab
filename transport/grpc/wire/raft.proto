@@ -1,0 +1,66 @@
+// YALNIZ BELGE: alan numarası sözleşmesi (K44). protoc çalıştırılmaz; kodlama wire.go'da
+// elle yazılır. wire_test.go bu dosyayı elle kurulan şemayla karşılaştırır.
+// Numaralar değiştirilmez/yeniden kullanılmaz; yeni alan sona eklenir.
+syntax = "proto3";
+
+package raftlab.wire;
+
+message Entry {
+  uint64 term = 1;
+  uint64 index = 2;
+  bytes data = 3;
+}
+
+message SnapshotMetadata {
+  uint64 index = 1;
+  uint64 term = 2;
+}
+
+message Snapshot {
+  SnapshotMetadata metadata = 1;
+  bytes data = 2; // <= raftpb.MaxSnapshotData
+}
+
+// raftpb.Message
+message Message {
+  int32 type = 1; // raftpb.MessageType
+  uint64 from = 2;
+  uint64 to = 3;
+  uint64 term = 4;
+  uint64 log_term = 5;
+  uint64 index = 6;
+  uint64 commit = 7;
+  repeated Entry entries = 8; // <= wire.MaxEntries
+  bool reject = 9;
+  uint64 reject_hint = 10;
+  Snapshot snapshot = 11;
+  uint64 context = 12;
+}
+
+// kv.Command
+message KVRequest {
+  uint32 op = 1; // kv.Op: 1 put, 2 get, 3 append
+  uint64 client = 2;
+  uint64 seq = 3;
+  bytes key = 4; // <= kv.MaxKeyBytes
+  bytes val = 5; // <= kv.MaxValueBytes
+}
+
+message KVResponse {
+  uint32 code = 1; // wire.Code: 1 ok, 2 not leader, 3 stale, 4 bad request, 5 state full, 6 stopped
+  bytes value = 2; // <= kv.MaxStateBytes
+  uint64 leader = 3;
+}
+
+message StatusRequest {
+}
+
+message StatusResponse {
+  uint64 id = 1;
+  uint64 term = 2;
+  uint64 vote = 3;
+  uint64 lead = 4;
+  uint32 state = 5; // raft.StateType: 0 follower, 1 candidate, 2 leader
+  uint64 commit = 6;
+  uint64 applied = 7;
+}
