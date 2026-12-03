@@ -175,3 +175,8 @@ Netem yokken yeniden denenen / başarısız her c'de 0 / 0. Her c boyunca terim 
 - Sürücü ağ girdisi denetimi Context ile girdi Term/Index alanlarını da maxWireNum ile sınırlar (Context çekirdeğin tur sayacıdır, meşru değer küçüktür).
 - Açık (düzeltilmedi): MsgSnap yükü sürücüde iki kez kv.Unmarshal ediliyor (giriş denetimi ve kurulum).
 - Açık (düzeltilmedi): m.Index <= match olan başarı ackında inflight silinmeden dönülüyor; eager zinciri sonraki kalp atışına kadar duruyor.
+
+### Adım 13: CI (2026-12-03)
+- Gecelik tarama listesi (sim/nightly_test.go nightlyConfigs) 7 config içeriyor: Chaos, Figure8, PersistCrash, SnapChaos, KVChaos, KVReadChaos, EagerChaos; iş akışındaki adım adı buna göre güncellendi. Yerel Windows: TestNightly 1..100 tohum x 7 config, 22 sn, 0 ihlal; doğrusal oranla parça başına 2500 tohum ~9-10 dk (sınır 150 dk; CI'da ölçülmedi).
+- CI iş akışı değişmedi: race adımı tüm paketleri (yeni ağ paketleri dahil) zaten koşuyor. Ağ test süreleri, yerel Windows, race'siz: cmd/raftbench 21 sn, cmd/raftd 12 sn, cmd/raftctl 1-2 sn, transport/grpc 2-3 sn, wire 6 sn, server 1 sn; konteyner race süreleri adım 11'de. netem CI'a eklenmedi (SPEC istemiyor).
+- Açık: push yapılmadı, CI ve gecelik koşu bu dalda görülmedi (kabul kutuları işaretlenmedi); adım 13'ün PROJE.md ve README kısmı ana oturum/kullanıcıda; H6 backlog (b) porcupine Unknown ayrımına bakılmadı, H8'e kalır.
