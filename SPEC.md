@@ -26,7 +26,7 @@ Dal `feat/hafta7-ag` (main'den). Bağlam: `PROJE.md` (değişmez kurallar + K1-K
 - K53 **Pre-Vote (vakit kalırsa)**: `raft.Config.PreVote` (sıfır=kapalı → hash aynı), `MsgPreVote/Resp` enum SONUNA; yoksa H8 backlog.
 
 ## Dosya / Satır Hedefleri (sıralı; test-önce; her adım `go test ./...` + `go test ./sim -seeds=200` yeşil, ayrı commit)
-0. - [ ] **Bağımlılık** (A2 onayı sonrası): `go.mod:7-10` grpc v1.85.0 + protobuf v1.36.12; `THIRD_PARTY.md:9-10` "kullanılıyor" + lisans tarihi; V1 `go doc`. Risk: grpc'nin dolaylı yükseltmeleri bbolt'un `golang.org/x/sys` (`go.mod:12`) sürümünü kaydırır → hash testleri koşulur.
+0. - [x] **Bağımlılık** (A2 onayı sonrası): `go.mod:7-10` grpc v1.85.0 + protobuf v1.36.12; `THIRD_PARTY.md:9-10` "kullanılıyor" + lisans tarihi; V1 `go doc`. Risk: grpc'nin dolaylı yükseltmeleri bbolt'un `golang.org/x/sys` (`go.mod:12`) sürümünü kaydırır → hash testleri koşulur.
 1. - [ ] **API iskeleti** (K45): `raft/raftpb/raftpb.go:73-80` Context; `raft/node.go:25-33` ve `raft/node.go:38-52` ReadIndex/ReadStates; `raft/raft.go:81-99` ve `raft/raft.go:104-129` Ready/Advance; `sim/invariants_test.go:21-30` scriptNode'a `ReadIndex`. ReadIndex şimdilik false. Risk: yok; üç altın hash (`sim/sim_test.go:526-549`, `sim/kvapply_test.go:305`) aynı.
 2. - [ ] **ReadIndex çekirdek** (K46): `raft/replication.go:72-91` (Context), `raft/replication.go:96-140` + `raft/snapshot.go:58` (yankı), `raft/replication.go:155-167` (ack, erken dönüşten önce), `raft/replication.go:13-25` ve `raft/election.go:26-60` (sıfırla/sil). Test `raft/readindex_test.go`: Uç Durumlar tablosu. Risk: ack kaydını `m.Index <= match` erken dönüşünden sonra koymak → kalp atışı ackları kaybolur.
 3. - [ ] **Bayrak** `raft/bugs.go:7-33` BugReadNoQuorum + birim testi; `AllBugs` güncel.
@@ -79,3 +79,4 @@ S kimlik doğrulama yok: eş From'u ve client id taklit edilebilir → yalnız l
 
 ## H7 bulguları
 (ölçümler adım 8, 10, 11'de buraya)
+- Adım 0: V1 `go doc` ile doğrulandı (`ForceServerCodecV2`, `encoding.CodecV2`, `CallContentSubtype`, elle `ServiceDesc/StreamDesc`, `Max(Call)RecvMsgSize`; `ForceServerCodecV2` "EXPERIMENTAL" işaretli). `golang.org/x/sys` v0.45.0 → v0.48.0 yükseldi.
