@@ -19,6 +19,7 @@ type cluster struct {
 	queue   []pb.Message
 	applied [][]Entry     // düğüm başına, tüm enkarnasyonlar boyunca uygulananlar
 	reads   [][]ReadState // düğüm başına yayınlanan ReadState'ler
+	eager   bool          // boot Config.EagerAppend (K54)
 }
 
 type cdisk struct {
@@ -29,6 +30,10 @@ type cdisk struct {
 func (d *cdisk) save(r Ready) {
 	if !pb.IsEmptyHardState(r.HardState) {
 		d.hs = r.HardState
+	}
+	// Snapshot kurulan geride kalmış düğümde eksik indekslere yer tutucu (yeniden başlatma desteklenmez).
+	if s := r.Snapshot; s != nil && s.Metadata.Index > uint64(len(d.entries)) {
+		d.entries = append(d.entries, make([]Entry, s.Metadata.Index-uint64(len(d.entries)))...)
 	}
 	for _, e := range r.Entries {
 		d.entries = append(d.entries[:e.Index-1], e)
@@ -52,7 +57,7 @@ func (c *cluster) boot(id uint64) {
 	}
 	d := c.disks[id-1]
 	nd, err := NewNode(Config{ID: id, Peers: peers, ElectionTick: 10, HeartbeatTick: 1, Rand: fakeRand{},
-		HardState: d.hs, Entries: append([]Entry(nil), d.entries...)})
+		HardState: d.hs, Entries: append([]Entry(nil), d.entries...), EagerAppend: c.eager})
 	if err != nil {
 		c.t.Fatalf("boot %d: %v", id, err)
 	}

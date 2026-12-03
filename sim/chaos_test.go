@@ -261,6 +261,13 @@ func TestKVReadChaosSeeds(t *testing.T) {
 	}
 }
 
+// TestEagerChaosSeeds (K54): aynı tarama anında çoğaltmayla.
+func TestEagerChaosSeeds(t *testing.T) {
+	if reads := runKVSeeds(t, "EagerChaos", EagerChaosConfig); reads == 0 {
+		t.Fatal("EagerChaos: ReadIndex ile hiç okuma yok")
+	}
+}
+
 // runKVSeeds KV config taraması; ReadIndex ile yanıtlanan okuma sayısını döner.
 func runKVSeeds(t *testing.T, name string, mk func(uint64) Config) (reads int) {
 	t.Parallel()

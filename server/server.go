@@ -61,6 +61,7 @@ type Config struct {
 	Rand          raft.Rand
 	ReadIndex     bool   // false: Get log'dan geçer (K34, A5)
 	SnapshotEvery uint64 // bu kadar uygulanan girdide bir Compact; 0 = kapalı
+	EagerAppend   bool   // raft.Config.EagerAppend (K54)
 }
 
 type request struct {
@@ -145,6 +146,7 @@ func Start(c Config) (*Server, error) {
 	node, err := raft.NewNode(raft.Config{
 		ID: c.ID, Peers: c.Peers, ElectionTick: electionTick, HeartbeatTick: heartbeatTick,
 		HardState: st.HardState, Entries: st.Entries, Snapshot: snap, Rand: c.Rand,
+		EagerAppend: c.EagerAppend,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("server: %w", err)

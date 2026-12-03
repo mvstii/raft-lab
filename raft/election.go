@@ -118,6 +118,7 @@ func (n *node) tickHeartbeat() {
 	n.heartbeatElapsed++
 	if n.heartbeatElapsed >= n.heartbeatTick {
 		n.heartbeatElapsed = 0
+		clear(n.inflight) // kayıp ileti/yanıt burada toparlanır (K54)
 		n.bcastAppend()
 	}
 }

@@ -41,6 +41,7 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 | Ağ katmanı | 5. hafta | gRPC | H6'da yalnız `transport.Transport` arayüzü (K43); gerçek gRPC H7 |
 | Uzatma sırası | 7. hafta | ReadIndex → Pre-Vote | **ReadIndex → Pre-Vote (vakit kalırsa)** (2026-12-03) |
 | Gerçek ağ (H7, A1-A5) | 2026-12-03 | SPEC H7 | Wire elle `protowire` + özel gRPC codec (protoc yok); grpc v1.85.0 + protobuf v1.36.12 onaylı; netem Docker (NET_ADMIN); `raftd -read` varsayılanı `log` |
+| Anında çoğaltma (H7, K54) | 2026-12-03 | SPEC H7 bulguları (adım 7) | **Onaylandı:** `raft.Config.EagerAppend` (varsayılan kapalı, altın hash'ler aynı); Propose ve başarı ackı kalp atışını beklemeden MsgApp yollar, eş başına en çok bir uçuşta; `raftd` açar |
 | Efor modu (Aegis) | 2026-11-30 | — | `auto` |
 | Düğüm sözleşmesi (H2) | 2026-12-01 | — | `Status() Status` ve zorunlu `Config.Rand` eklendi (K1/K3); testler önce yazıldı |
 | Kodlama modeli | 2026-11-30 | — | Kod üretimi `@implementer-sonnet` ile; ana model planlar/denetler |

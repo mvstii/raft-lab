@@ -30,6 +30,8 @@ type node struct {
 	readSeq                           uint64        // ReadIndex turu: düğüm ömrü boyunca monoton, kalıcı değil (K46)
 	ackSeq                            []uint64      // lider: peer indeksli, yankılanan en büyük tur
 	reads                             []pendingRead // lider: onay bekleyenler (FIFO, seq artan)
+	eager                             bool          // Config.EagerAppend (K54)
+	inflight                          []uint64      // lider: peer indeksli, onayı beklenen son girdili iletinin ucu; 0 = boş
 }
 
 // ReadIndex (§6.4) o anki commit'i okuma indeksi olarak kaydeder ve yeni bir kalp

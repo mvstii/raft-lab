@@ -80,6 +80,8 @@ type Config struct {
 	Snapshot SnapConfig
 	// Bugs raft.Bugs bit maskesi (K30); 0 → doğru Raft. newIncarnation raft.Config.Bugs'a iletir.
 	Bugs uint64
+	// EagerAppend raft.Config.EagerAppend'e iletilir (K54); false → altın hash'ler aynı.
+	EagerAppend bool
 	// KV istemci modeli + KV durum makinesi (K37); sıfır değer → kapalı.
 	KV KVConfig
 	// KVBugs kv.Bugs bit maskesi (K42); 0 → doğru KV. Yalnız KV açıkken anlamlı.
@@ -223,5 +225,12 @@ func KVChaosConfig(seed uint64) Config {
 func KVReadChaosConfig(seed uint64) Config {
 	c := KVChaosConfig(seed)
 	c.KV.ReadIndex = true
+	return c
+}
+
+// EagerChaosConfig KVReadChaosConfig + anında çoğaltma (K54).
+func EagerChaosConfig(seed uint64) Config {
+	c := KVReadChaosConfig(seed)
+	c.EagerAppend = true
 	return c
 }

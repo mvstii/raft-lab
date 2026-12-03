@@ -69,6 +69,9 @@ type Config struct {
 	Snapshot                    *Snapshot // nil veya sıfır üst veri: anlık görüntü yok (K28)
 	Bugs                        Bugs      // hata bayrakları (K30); 0 = doğru Raft
 	Rand                        Rand      // seçim zaman aşımı rastgeleliği; nil olamaz
+	// EagerAppend anında çoğaltmayı açar (K54): Propose ve başarı ackı kalp atışını
+	// beklemeden MsgApp yollar, eş başına en çok bir uçuşta. false: yalnız kalp atışı.
+	EagerAppend bool
 }
 
 // NewNode yapılandırmayı doğrular ve düğümü kurar. Peers kopyalanıp sıralanır.
@@ -149,6 +152,7 @@ func NewNode(c Config) (Node, error) {
 		advGen:        1,
 		rand:          c.Rand,
 		bugs:          c.Bugs,
+		eager:         c.EagerAppend,
 		electionTick:  c.ElectionTick,
 		heartbeatTick: c.HeartbeatTick,
 	}

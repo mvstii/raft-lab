@@ -24,6 +24,7 @@ func (n *node) becomeLeader() {
 	n.next = make([]uint64, len(n.peers))
 	n.match = make([]uint64, len(n.peers))
 	n.ackSeq = make([]uint64, len(n.peers))
+	n.inflight = make([]uint64, len(n.peers))
 	for i := range n.next {
 		n.next[i] = n.lastIndex() + 1
 	}
@@ -47,6 +48,11 @@ func (n *node) Propose(cmd []byte) (index, term uint64, ok bool) {
 		return 0, 0, false
 	}
 	idx := n.appendLocal(append([]byte(nil), cmd...))
+	for i, p := range n.peers {
+		if p != n.id {
+			n.eagerAppend(i)
+		}
+	}
 	return idx, n.hs.Term, true
 }
 
@@ -104,6 +110,7 @@ func (n *node) sendAppend(i int) {
 			Index: n.snap.Index, Commit: n.hs.Commit, Context: n.readSeq,
 			Snapshot: &Snapshot{Metadata: n.snap, Data: append([]byte(nil), n.snapData...)}})
 		n.next[i] = n.snap.Index + 1 // iyimser; yanıt gelmezse kalp atışı geri sarar
+		n.markInflight(i, n.snap.Index)
 		return
 	}
 	var es []Entry
@@ -113,9 +120,26 @@ func (n *node) sendAppend(i int) {
 			hi = prev + maxAppBatch
 		}
 		es = append(es, n.log[prev-n.snap.Index:hi-n.snap.Index]...)
+		n.markInflight(i, hi)
 	}
 	n.msgs = append(n.msgs, pb.Message{Type: pb.MsgApp, From: n.id, To: n.peers[i], Term: n.hs.Term,
 		LogTerm: n.term(prev), Index: prev, Entries: es, Commit: n.hs.Commit, Context: n.readSeq})
+}
+
+// markInflight peer i'ye giden son iletinin ucunu kaydeder (yalnız EagerAppend).
+func (n *node) markInflight(i int, hi uint64) {
+	if n.eager {
+		n.inflight[i] = hi
+	}
+}
+
+// eagerAppend EagerAppend açıkken, uçuşta ileti yoksa ve gönderilecek girdi varsa peer
+// i'ye kalp atışını beklemeden yollar (K54). Kırpılmış öneki onaylamamış eşe
+// (match < snap.Index) dokunmaz: MsgSnap yalnız kalp atışı/ReadIndex/red yolundan gider.
+func (n *node) eagerAppend(i int) {
+	if n.eager && n.inflight[i] == 0 && n.next[i] <= n.lastIndex() && n.match[i] >= n.snap.Index {
+		n.sendAppend(i)
+	}
 }
 
 // handleAppend follower tarafı (§5.3). m.Term == n.hs.Term varsayılır (düşük term
@@ -197,7 +221,11 @@ func (n *node) handleAppendResp(m pb.Message) {
 		}
 		n.match[i] = m.Index
 		n.next[i] = max(n.next[i], m.Index+1)
+		if n.eager && m.Index >= n.inflight[i] { // daha eski bir iletinin ackı ikinci zincir açmaz
+			n.inflight[i] = 0
+		}
 		n.maybeCommit()
+		n.eagerAppend(i)
 		return
 	}
 	if m.Index != n.next[i]-1 || m.Index <= n.match[i] {

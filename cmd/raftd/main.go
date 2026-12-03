@@ -153,6 +153,7 @@ func start(o options, open func(string) (storage.Store, error)) (*server.Server,
 	srv, err := server.Start(server.Config{
 		ID: o.id, Peers: slices.Sorted(maps.Keys(o.peers)), Store: store, Transport: tr,
 		Rand: rng, ReadIndex: o.readIndex, SnapshotEvery: o.snapshotEvery,
+		EagerAppend: true, // K54: yazma kalp atışını beklemez
 	})
 	if err != nil {
 		return nil, "", "", errors.Join(err, tr.Close(), store.Close())
