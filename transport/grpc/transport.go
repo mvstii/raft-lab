@@ -29,6 +29,7 @@ const (
 	maxQueueMsgs  = 1024
 	maxQueueBytes = 128 << 20
 	recvBuffer    = 64
+	maxRecvBytes  = 128 << 20 // alma tamponunda bekleyen toplam
 	minBackoff    = 50 * time.Millisecond
 	maxBackoff    = time.Second
 )
@@ -76,6 +77,11 @@ type Transport struct {
 
 	rejected atomic.Uint64
 
+	rmu       sync.Mutex // recv'e yazanları sıraya sokar
+	recvLimit int        // bayt sınırı; testler küçültür
+	held      int        // sizes toplamı
+	sizes     []int      // recv'deki iletilerin boyları, kanal sırasıyla
+
 	mu       sync.RWMutex
 	peers    map[uint64]*peer
 	closed   bool
@@ -97,7 +103,7 @@ func New(cfg Config) (*Transport, error) {
 		return nil, err
 	}
 	t := &Transport{id: cfg.ID, addr: ln.Addr().String(), srv: newServer(maxPeerRecv),
-		recv: make(chan pb.Message, recvBuffer), peers: map[uint64]*peer{}}
+		recv: make(chan pb.Message, recvBuffer), recvLimit: maxRecvBytes, peers: map[uint64]*peer{}}
 	t.ctx, t.cancel = context.WithCancel(context.Background())
 	desc := streamDesc
 	desc.Handler = t.receive
@@ -276,14 +282,44 @@ func (t *Transport) receive(_ any, s ggrpc.ServerStream) error {
 			t.rejected.Add(1)
 			continue
 		}
-		select { // dolu kanal akışı bloklar: geri basınç karşı göndericiye
-		case t.recv <- m:
-		case <-t.ctx.Done():
-			return status.Error(codes.Unavailable, ErrClosed.Error())
-		case <-s.Context().Done():
-			return s.Context().Err()
+		if err := t.deliver(s.Context(), m); err != nil {
+			return err
 		}
 	}
+}
+
+// deliver m'yi recv'e koyar. Kanal ya da bayt sınırı doluysa bekler: akış bloklanır,
+// geri basınç karşı göndericiye ulaşır. Tüketici kanaldan doğrudan okuduğundan boşalan
+// yer yoklamayla görülür.
+func (t *Transport) deliver(stream context.Context, m pb.Message) error {
+	for !t.offer(m) {
+		select {
+		case <-t.ctx.Done():
+			return status.Error(codes.Unavailable, ErrClosed.Error())
+		case <-stream.Done():
+			return stream.Err()
+		case <-time.After(time.Millisecond):
+		}
+	}
+	return nil
+}
+
+// offer bloklanmadan dener. Sınırdan büyük ileti yalnız tampon boşken girer.
+func (t *Transport) offer(m pb.Message) bool {
+	n := msgSize(m)
+	t.rmu.Lock()
+	defer t.rmu.Unlock()
+	for len(t.sizes) > len(t.recv) { // tüketilenlerin baytı geri verilir
+		t.held -= t.sizes[0]
+		t.sizes = t.sizes[1:]
+	}
+	if len(t.recv) == cap(t.recv) || t.held > 0 && t.held+n > t.recvLimit {
+		return false
+	}
+	t.recv <- m // yazanlar rmu altında: yer var, bloklanmaz
+	t.held += n
+	t.sizes = append(t.sizes, n)
+	return true
 }
 
 // run eşin gönderici goroutine'idir: oturum kopunca üstel geri çekilir.

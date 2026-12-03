@@ -167,3 +167,11 @@ Netem yokken yeniden denenen / başarısız her c'de 0 / 0. Her c boyunca terim 
 - `-race`: konteynerde `go test -race -count=1 ./...` tüm paketler ok, yarış raporu yok (sim 150 sn, transport/grpc 21 sn).
 - Sapmalar: raftbench'e `-status-timeout` bayrağı (varsayılan 100 ms aynı; netem RTT'si bu sınırda) SPEC adım 11 hedef listesinde yoktu; K51'e ek c=256; `--network none`. V5/V7 değişmedi.
 - Kalan riskler: tek koşu, n=20'de p99 = max; netem tohumu rastgele (tekrar farklı sayı verir); apt paketleri ve temel imaj özeti sabitlenmedi; konteynerde root.
+
+### H7 inceleme düzeltmeleri (2026-12-03)
+- Alma tamponu artık bayt sınırlı (adım 6'daki "Recv tamponu bayt sınırsız" kaydı kapandı): bekleyen iletilerin yaklaşık boyu (msgSize) en çok 128 MiB ve 64 ileti; sınırdan büyük tek ileti yalnız tampon boşken girer. Dolunca akış işleyicisi bekler (geri basınç); tüketici kanaldan doğrudan okuduğundan boşalan yer 1 ms'lik yoklamayla görülür. Test: transport/grpc TestRecvByteLimit.
+- Sınırın kapsamadıkları: her akış beklerken çözülmüş bir iletiyi ayrıca elinde tutar (64 akış × 72 MiB'a kadar, sunucu geneli akış sayısı da bağlantı başınadır); bağlantı sayısı sınırsız; msgSize yaklaşıktır (çok sayıda küçük girdide gerçek bellek daha büyük); bekleyenler arasında sıra garantisi yok, sürekli küçük ileti altında büyük ileti gecikebilir. 1 ms yoklamanın dolu tamponda hıza etkisi ölçülmedi.
+- TestHuntFindsAll: read-no-quorum "bulunamazsa geç" muafiyeti kaldırıldı.
+- Sürücü ağ girdisi denetimi Context ile girdi Term/Index alanlarını da maxWireNum ile sınırlar (Context çekirdeğin tur sayacıdır, meşru değer küçüktür).
+- Açık (düzeltilmedi): MsgSnap yükü sürücüde iki kez kv.Unmarshal ediliyor (giriş denetimi ve kurulum).
+- Açık (düzeltilmedi): m.Index <= match olan başarı ackında inflight silinmeden dönülüyor; eager zinciri sonraki kalp atışına kadar duruyor.

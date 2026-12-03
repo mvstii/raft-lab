@@ -185,6 +185,58 @@ func TestSendNeverBlocks(t *testing.T) {
 	}
 }
 
+func TestRecvByteLimit(t *testing.T) {
+	a, b := newT(t, 1, ""), newT(t, 2, "")
+	b.rmu.Lock()
+	b.recvLimit = 1 << 20
+	b.rmu.Unlock()
+	link(t, a, b)
+	send := func(term uint64, size int) {
+		m := msg(1, 2, term)
+		m.Entries = []pb.Entry{{Data: make([]byte, size)}}
+		if err := a.Send([]pb.Message{m}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held := func(n int) { // tampon n iletiye ulaşır ve orada kalır
+		t.Helper()
+		until(t, "buffered", func() bool { return len(b.Recv()) >= n })
+		time.Sleep(200 * time.Millisecond)
+		if got := len(b.Recv()); got != n {
+			t.Fatalf("buffered %d messages, want %d", got, n)
+		}
+	}
+	for term := range uint64(8) {
+		send(term+1, 300<<10)
+	}
+	held(3)
+	for term := range uint64(8) { // geri basınç düşürmez, sırayı korur
+		if got := recv(t, b).Term; got != term+1 {
+			t.Fatalf("term %d, want %d", got, term+1)
+		}
+	}
+	send(9, 2<<20) // sınırdan büyük ileti boş tampona girer
+	send(10, 1)
+	held(1)
+	for _, want := range []uint64{9, 10} {
+		if got := recv(t, b).Term; got != want {
+			t.Fatalf("term %d, want %d", got, want)
+		}
+	}
+	send(11, 2<<20)
+	send(12, 1)
+	held(1)
+	closed := make(chan struct{})
+	go func() { b.Close(); close(closed) }() // bayt sınırında bekleyen işleyici kapanışı tutmaz
+	select {
+	case <-closed:
+	case <-time.After(wait):
+		t.Fatal("Close hung")
+	}
+	for range b.Recv() {
+	}
+}
+
 func TestQueueLimits(t *testing.T) {
 	newPeer := func() *peer { return &peer{ready: make(chan struct{}, 1)} }
 	p := newPeer()

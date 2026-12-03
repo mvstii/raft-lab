@@ -343,8 +343,13 @@ func (s *Server) step(m pb.Message) int {
 func (s *Server) valid(m pb.Message) bool {
 	if m.To != s.id || m.From == s.id || !slices.Contains(s.peers, m.From) ||
 		m.Type < pb.MsgHeartbeat || m.Type > pb.MsgSnap ||
-		max(m.Term, m.LogTerm, m.Index, m.Commit) > maxWireNum {
+		max(m.Term, m.LogTerm, m.Index, m.Commit, m.Context) > maxWireNum {
 		return false
+	}
+	for _, e := range m.Entries {
+		if max(e.Term, e.Index) > maxWireNum {
+			return false
+		}
 	}
 	if m.Type != pb.MsgSnap {
 		return true

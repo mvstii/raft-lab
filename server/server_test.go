@@ -255,6 +255,9 @@ func TestRejectsBadInput(t *testing.T) {
 				Snapshot: &pb.Snapshot{Metadata: pb.SnapshotMetadata{Index: 1000, Term: 1}, Data: []byte("junk")}},
 			{Type: pb.MsgSnap, From: l, To: f, Term: high,
 				Snapshot: &pb.Snapshot{Metadata: pb.SnapshotMetadata{Index: ^uint64(0), Term: 1}, Data: kv.New().Marshal()}},
+			{Type: pb.MsgApp, From: l, To: f, Term: high, Context: ^uint64(0)},
+			{Type: pb.MsgApp, From: l, To: f, Term: high, Entries: []pb.Entry{{Term: ^uint64(0), Index: 1}}},
+			{Type: pb.MsgApp, From: l, To: f, Term: high, Entries: []pb.Entry{{Term: 1, Index: 1}, {Term: 1, Index: ^uint64(0)}}},
 		}
 		for _, m := range bad {
 			c.net.inject(f, m)

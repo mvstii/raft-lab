@@ -97,7 +97,7 @@ func TestHuntFindsAll(t *testing.T) {
 			t.Parallel()
 			r := Hunt(b.Bit, 300, false)
 			if !r.Found {
-				if b.Bit == raft.BugCommitOldTerm || b.Bit == raft.BugStaleSnapshot || (b.Bit == raft.BugReadNoQuorum && r.Err == "") {
+				if b.Bit == raft.BugCommitOldTerm || b.Bit == raft.BugStaleSnapshot {
 					t.Logf("%s bulunamadı (tabloda \"—\"): %+v", b.Name, r)
 					return
 				}
