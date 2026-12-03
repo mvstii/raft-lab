@@ -14,8 +14,11 @@ func TestBugNamesTable(t *testing.T) {
 		}
 		all |= b.Bit
 	}
-	if all != AllBugs || len(BugNames) != 5 {
-		t.Fatalf("table covers %b, want AllBugs %b (5 entries)", all, AllBugs)
+	if all != AllBugs || len(BugNames) != 6 {
+		t.Fatalf("table covers %b, want AllBugs %b (6 entries)", all, AllBugs)
+	}
+	if last := BugNames[len(BugNames)-1]; last.Name != "read-no-quorum" || last.Bit != BugReadNoQuorum {
+		t.Fatalf("yeni bayrak SONA eklenmeli (K52): son = %+v", last)
 	}
 	if _, ok := BugByName("nope"); ok {
 		t.Fatal("unknown bug name accepted")
@@ -121,6 +124,29 @@ func TestBugStaleSnapshot(t *testing.T) {
 				t.Fatalf("bug off: snap=%d commit=%d, want 5/7", n.snap.Index, n.hs.Commit)
 			}
 			wantAck(t, r, 2, 7)
+		}
+	}
+}
+
+// §6.4: çoğunluk ackı gelmeden okuma yayınlanmamalı; bayrak yalnız bu beklemeyi kaldırır.
+func TestBugReadNoQuorum(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		n := readLeader(t, 1, 2, 3)
+		fresh := leaderWith(t, []uint64{1, 2, 3}) // kendi teriminde commit yok
+		if on {
+			n.bugs, fresh.bugs = BugReadNoQuorum, BugReadNoQuorum
+		}
+		r := mustRead(t, n, 7)
+		if len(r.Messages) != 2 || r.Messages[0].Context != 1 {
+			t.Fatalf("on=%v: messages = %+v, want broadcast with Context=1", on, r.Messages)
+		}
+		if on {
+			wantReads(t, r.ReadStates, ReadState{Index: 1, Ctx: 7})
+		} else {
+			wantReads(t, r.ReadStates)
+		}
+		if fresh.ReadIndex(8) {
+			t.Fatalf("on=%v: V6 denetimi bayraktan bağımsız olmalı", on)
 		}
 	}
 }

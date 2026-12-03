@@ -15,6 +15,8 @@ const (
 	BugStaleSnapshot
 	// BugSnapIndexShift InstallSnapshot yanıtında Index: snap.Index+1 döner.
 	BugSnapIndexShift
+	// BugReadNoQuorum ReadIndex'i çoğunluk ackı beklemeden yayınlar (§6.4; bayat okuma).
+	BugReadNoQuorum
 )
 
 // BugNames bayrak adı ↔ bit tablosu (sabit sıra; hunt çıktısı bu sıradadır).
@@ -27,10 +29,12 @@ var BugNames = []struct {
 	{"vote-no-uptodate", BugVoteNoUpToDate},
 	{"stale-snapshot", BugStaleSnapshot},
 	{"snap-index-shift", BugSnapIndexShift},
+	{"read-no-quorum", BugReadNoQuorum},
 }
 
 // AllBugs tüm bayraklar açık.
-const AllBugs = BugCommitOldTerm | BugVoteNotPersisted | BugVoteNoUpToDate | BugStaleSnapshot | BugSnapIndexShift
+const AllBugs = BugCommitOldTerm | BugVoteNotPersisted | BugVoteNoUpToDate | BugStaleSnapshot | BugSnapIndexShift |
+	BugReadNoQuorum
 
 // BugByName adı bite çevirir; bilinmeyen ad için ok=false.
 func BugByName(name string) (Bugs, bool) {

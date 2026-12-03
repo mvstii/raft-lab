@@ -75,6 +75,9 @@ func (n *node) releaseReads() {
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
 	q := len(n.peers)/2 + 1
 	acked := sorted[len(sorted)-q]
+	if n.bugs.Has(BugReadNoQuorum) {
+		acked = n.readSeq // K30: çoğunluk ackını bekleme
+	}
 	k := 0
 	for ; k < len(n.reads) && n.reads[k].seq <= acked; k++ {
 		n.readStates = append(n.readStates, n.reads[k].ReadState)

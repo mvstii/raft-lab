@@ -96,6 +96,13 @@ func TestHuntFindsAll(t *testing.T) {
 		t.Run(b.Name, func(t *testing.T) {
 			t.Parallel()
 			r := Hunt(b.Bit, 300, false)
+			if b.Bit == raft.BugReadNoQuorum {
+				// HuntConfigs ReadIndex çağırmaz: bayrak burada etkisiz olmalı (avı KVReadChaos'ta, K52).
+				if r.Found || r.Err != "" {
+					t.Fatalf("%s ReadIndex'siz config'te etkili: %+v", b.Name, r)
+				}
+				return
+			}
 			if !r.Found {
 				if b.Bit == raft.BugCommitOldTerm || b.Bit == raft.BugStaleSnapshot {
 					t.Logf("%s bulunamadı (tabloda \"—\"): %+v", b.Name, r)
