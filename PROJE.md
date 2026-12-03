@@ -27,8 +27,8 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 | H3 | Log çoğaltma (3B), Şekil 8 testi | v0.2-kayit | ✅ PR #4, etiket v0.2-kayit |
 | H4 | Kalıcılık (3C, bbolt) + iz görüntüleyici | — | ✅ PR #6 (README/görüntüleyici tasarımı açık) |
 | H5 | Snapshot (3D), 5 bug bayrağı, gecelik 10k | — | ✅ PR #7 birleşti (README Hafta 5 metni açık) |
-| H6 | KV + porcupine (MVP sonu) | — | 🟡 kod adım 0-15 PR #10'da; gerçek CI gecelik koşusu (10k × 5 config) ve README açık |
-| H7 | gRPC, synctest, WSL2 netem, ReadIndex | — | ☐ |
+| H6 | KV + porcupine (MVP sonu) | — | ✅ PR #10 birleşti, gecelik 10k × 5 config yeşil (README Hafta 6 açık) |
+| H7 | gRPC, synctest, WSL2 netem, ReadIndex | — | 🟡 SPEC onaylı (`feat/hafta7-ag`), kodlama sürüyor |
 | H8 | README, video, blog | v1.0 | ☐ |
 
 ## Kararlar
@@ -39,7 +39,8 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 | İz formatı | 3. hf (1. haftaya çekildi) | JSONL | **JSONL** (H1 uygulandı, 2026-11-30) |
 | Proje adı | 4. hafta | raft-lab | — |
 | Ağ katmanı | 5. hafta | gRPC | H6'da yalnız `transport.Transport` arayüzü (K43); gerçek gRPC H7 |
-| Uzatma sırası | 7. hafta | ReadIndex → Pre-Vote | — |
+| Uzatma sırası | 7. hafta | ReadIndex → Pre-Vote | **ReadIndex → Pre-Vote (vakit kalırsa)** (2026-12-03) |
+| Gerçek ağ (H7, A1-A5) | 2026-12-03 | SPEC H7 | Wire elle `protowire` + özel gRPC codec (protoc yok); grpc v1.85.0 + protobuf v1.36.12 onaylı; netem Docker (NET_ADMIN); `raftd -read` varsayılanı `log` |
 | Efor modu (Aegis) | 2026-11-30 | — | `auto` |
 | Düğüm sözleşmesi (H2) | 2026-12-01 | — | `Status() Status` ve zorunlu `Config.Rand` eklendi (K1/K3); testler önce yazıldı |
 | Kodlama modeli | 2026-11-30 | — | Kod üretimi `@implementer-sonnet` ile; ana model planlar/denetler |
