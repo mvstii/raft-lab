@@ -38,7 +38,7 @@ Dal `feat/hafta7-ag` (main'den). Bağlam: `PROJE.md` (değişmez kurallar + K1-K
 8. - [x] **synctest+grpc denemesi** (1 saat kutu) → sonucu "H7 bulguları"na.
 9. - [x] **raftd/raftctl**: `cmd/raftd/main.go:9-12` bayraklar (`-id -peers -listen -data -read=log|readindex`), SIGINT → K47 kapanış; `cmd/raftctl` put/get/status. H6 (c): raftd'nin `kv.NewWithBugs/SetBugs` çağırmadığını denetleyen test.
 9b. - [x] **Anında çoğaltma** (K54): `raft/replication.go`, `raft/election.go` (kalp atışı), `raft/node.go` Config; `sim/config.go` EagerChaos; `server/server.go` Config; `cmd/raftd/main.go`. Testler: `raft/eager_test.go`, `sim/eager_test.go`, `server/eager_test.go`.
-10. - [ ] **raftbench** (K51) + Windows ölçümü → "H7 bulguları".
+10. - [x] **raftbench** (K51) + Windows ölçümü → "H7 bulguları".
 11. - [ ] **netem** `scripts/netem/` Dockerfile (golang + iproute2) + betik; V3 doğrula; netem altında failover/yazma; `-race` konteynerde.
 12. - [ ] *(vakit kalırsa)* Pre-Vote K53.
 13. - [ ] **CI/belgeler**: `.github/workflows/ci.yml:26-29` (race yeni paketleri kapsar; ağ testleri süresi ölçülür), PROJE.md H7 + K44-K53 + "Uzatma sırası" kararı, README Hafta 7 (kullanıcı).
@@ -96,3 +96,33 @@ S kimlik doğrulama yok: eş From'u ve client id taklit edilebilir → yalnız l
 - K54 (anında çoğaltma, Windows): EagerChaos 1000 tohum 0 ihlal + doğrusal (regresyona eklenecek hatalı tohum yok); işlem 753098, dönmeyen 3484, dup 44690, stale 0, zaman aşımı 16789, ReadIndex ile yanıtlanan okuma 225257, porcupine ms p99=3 max=8. Aynı koşuda KVReadChaos sayıları adım 4 kaydıyla birebir aynı; mevcut altın hash'ler değişmedi; EagerChaos tohum 1 altın hash db21f370… (Linux eşitliği CI'da doğrulanacak). server synctest (bellek içi ağ, sanal süre): 20 sıralı yazma kapalıyken 1 sn, açıkken 0 sn. Gerçek yazma/sn ölçülmedi (adım 10).
 - K54 tasarım notu: eş başına bool uçuş işareti "her yanıtta sil" ile araya giren kalp atışı ikinci bir gönderim zinciri açıyordu; işaret bu yüzden son girdili iletinin ucudur ve yalnız onu kapsayan ack siler (raft/eager_test.go, TestEagerHeartbeatDoesNotForkChain). Test düzeneğinin disk modeli snapshot kurulumunda eksik indekslere yer tutucu koyar.
 - K54 kalan sınırlar: gidiş-dönüş kalp atışından uzunsa (netem RTT 100 ms > 50 ms) sürekli ve 64 girdiden az birikmeli yükte yeni kalp atışı ucu ilerlettiği için ack zinciri tetiklenmez; kazanç yalnız eş yakalamışken veya birikme ≥64 iken (önceki davranıştan kötü değil; adım 11'de ölçülecek). Toplu turda ilk MsgApp tek girdi taşır, kalanı ackı bekler. Takipçi commit'i yine sonraki MsgApp ile öğrenir. Sim kalp atışı 10 ms olduğundan EagerChaos'ta ack zinciri raftd'ye (50 ms) göre daha az çalışır. raftd'nin bayrağı açtığını ayrıca denetleyen test yok.
+
+### Adım 10: raftbench, Windows ölçümü (2026-12-03)
+Koşul: Windows yerel, go1.27.4, 5 raftd + yük üreteci aynı makinede, loopback, tek disk, fsync açık, raftd varsayılanları (log okuma, snapshot-every 10000, EagerAppend). Veri dizini oturum scratchpad'i altında. Makine bilgisi (işlemci, bellek, disk, güç durumu, arka plan yükü): kullanıcı ekleyecek.
+
+Komutlar (depo kökünden, sırayla; DIZIN = scratchpad bench dizini): go run ./cmd/raftbench fsync -d 10s -data DIZIN; go run ./cmd/raftbench failover -n 20 -data DIZIN; go run ./cmd/raftbench write -c 1,16,64 -d 20s -warmup 3s -data DIZIN (write iki kez).
+
+| failover, n=20 | p50 | p99 | max |
+|---|---|---|---|
+| kill → yeni liderde Put commit | 569 ms | 880 ms | 880 ms |
+| kill → yeni lider görülür | 564 ms | 875 ms | 875 ms |
+
+Hedef p99 < 2 sn Windows'ta tuttu (en yakın sıra yüzdeliği: n=20 için p99 = max). Başarısız Put denemesi 0. Süre neredeyse tamamen seçim (zaman aşımı 500-990 ms).
+
+| write, 16 B, 20 sn | yazma/sn koşu 1 / 2 | p50 ms | p99 ms | max ms | yeniden denenen / başarısız |
+|---|---|---|---|---|---|
+| c=1 | 187 / 217 | 5,08 / 4,41 | 9,97 / 9,25 | 80,5 / 82,3 | 0 / 0 |
+| c=16 | 1552 / 1591 | 9,51 / 9,50 | 20,2 / 17,7 | 155 / 86,0 | 0 / 0 |
+| c=64 | 5082 / 4566 | 11,46 / 12,65 | 22,0 / 55,8 | 175 / 163 | 0 / 0 |
+
+5-20k tahmini tutmadı: yalnız c=64 alt sınırda (bir koşu üstünde, biri altında); ayar değiştirilmedi. Her c taze kümede, ölçüm boyunca terim 1 (lider değişmedi). Sayılan yalnız ilk denemede onaylanan ve tamamı pencerede kalan yazma.
+
+| fsync tabanı (tek süreç boltstore.Save, 10 sn) | Save/sn | girdi/sn | p50 | p99 | max |
+|---|---|---|---|---|---|
+| 1 girdi/tx | 564 | 564 | 1,67 ms | 3,97 ms | 18,4 ms |
+| 64 girdi/tx | 528 | 33784 | 1,69 ms | 4,58 ms | 39,1 ms |
+
+- Darboğaz: Save maliyeti 1 ve 64 girdide hemen hemen aynı, yani tavanı tur başına toplulaşan girdi sayısı belirler. Sürücü Save sonrası gönderdiğinden (K47) bir yazma en az lider fsync + takipçi fsync ardışık bekler (taban p50 ile ≥ 3,3 ms); c=1 p50 4,4-5,1 ms bununla uyumlu. c=64'te gecikme ~12 ms ve eş başına tek uçuş (K54) hızı sınırlar. Bu çıkarımdır: tur başına girdi sayısı ve süreç içi fsync süresi sunucuda ölçülmedi; taban tek süreçtir, 5 süreç aynı diskte yarışırken daha yavaş olabilir.
+- Ölçümlerde süreç hatası/paniği görülmedi (raftbench günlükleri ve beklenmeyen çıkışı denetler). Her koşuda başlatılan ve Wait ile beklenen süreç sayısı eşit (failover 25/25, her write kümesi 5/5). Sistem süreç listesiyle ayrıca doğrulama yapılmadı (kullanıcı kararı).
+- Sapmalar: fsync alt komutu K51'de yoktu; ctl'ye yeniden denemeyi saymak için Attempts eklendi; write için -d varsayılanı 10 sn, ölçümde 20 sn. Docker/netem tablosu adım 11'de.
+- Kalan riskler: raftbench zorla öldürülürse (ikinci Ctrl+C, TerminateProcess) çocuklar açık kalır (Windows job object yok); port seçiminde küçük yarış payı.

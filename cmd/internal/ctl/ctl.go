@@ -63,7 +63,11 @@ type Cluster struct {
 	clients map[uint64]*grpcx.Client
 	leader  uint64 // 0 = bilinmiyor
 	next    int    // lider bilinmiyorken sıradaki düğüm
+	sent    uint64 // gönderilen Do denemesi
 }
+
+// Attempts bu istemcinin gönderdiği toplam Do denemesi (yönlendirme ve tekrar dahil).
+func (c *Cluster) Attempts() uint64 { return c.sent }
 
 // New API adreslerine tembel bağlantı kurar.
 func New(api map[uint64]string) (*Cluster, error) {
@@ -106,6 +110,7 @@ func (c *Cluster) Do(ctx context.Context, cmd kv.Command) (wire.Response, error)
 			id = c.ids[c.next%len(c.ids)]
 		}
 		actx, cancel := context.WithTimeout(ctx, attemptTimeout)
+		c.sent++
 		r, err := c.clients[id].Do(actx, cmd)
 		cancel()
 		switch {
