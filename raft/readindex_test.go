@@ -194,6 +194,14 @@ func TestReadIndexStaleRoundAndZeroContextNotCounted(t *testing.T) {
 	wantReads(t, stepReads(t, n, ctxResp(3, 1, 1, 3)), ReadState{1, 13})
 }
 
+// Henüz gönderilmemiş tur (Context > readSeq) dürüst eşten gelemez: sonraki okumaları onaylayamaz.
+func TestReadIndexFutureContextIgnored(t *testing.T) {
+	n := readLeader(t, 1, 2, 3)
+	wantReads(t, stepReads(t, n, ctxResp(2, 1, 1, 100)))
+	wantReads(t, mustRead(t, n, 21).ReadStates)
+	wantReads(t, stepReads(t, n, ctxResp(2, 1, 1, 1)), ReadState{1, 21})
+}
+
 // 5 düğüm: kendisi + 2 farklı peer; q'ıncı en büyük ack kadarı yayınlanır.
 func TestReadIndexFiveNodeQuorum(t *testing.T) {
 	n := readLeader(t, 1, 2, 3, 4, 5)

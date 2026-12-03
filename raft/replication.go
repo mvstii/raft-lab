@@ -186,7 +186,8 @@ func (n *node) handleAppendResp(m pb.Message) {
 	}
 	i := n.peerIndex(m.From)
 	// Aynı term'deki her yanıt (red dahil) liderlik onayıdır; erken dönüşlerden önce say (K46).
-	if m.Context > n.ackSeq[i] {
+	// Context > readSeq hiç gönderilmemiş turdur (bozuk/sahte yanıt): sayılmaz.
+	if m.Context > n.ackSeq[i] && m.Context <= n.readSeq {
 		n.ackSeq[i] = m.Context
 		n.releaseReads()
 	}
