@@ -26,6 +26,7 @@ func (f *scriptNode) Tick() {
 func (f *scriptNode) Status() raft.Status                          { return f.st }
 func (f *scriptNode) Compact(uint64, []byte) error                 { return raft.ErrUnavailable }
 func (f *scriptNode) Propose([]byte) (index, term uint64, ok bool) { return 0, 0, false }
+func (f *scriptNode) ReadIndex(uint64) bool                        { return false }
 func (f *scriptNode) Advance(raft.Ready)                           {}
 func (f *scriptNode) Ready() raft.Ready                            { return raft.Ready{} }
 

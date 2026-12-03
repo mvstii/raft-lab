@@ -26,21 +26,28 @@ type Node interface {
 	Step(m pb.Message) error                          // dışarıdan gelen her mesaj
 	Tick()                                            // sahte saatten bir tık (ör. 10 ms)
 	Propose(cmd []byte) (index, term uint64, ok bool) // lider değilse ok=false
+	ReadIndex(ctx uint64) bool                        // §6.4 okuma isteği; kabul edilmezse false (K46)
 	Ready() Ready                                     // dışarı çıkacak her şey
 	Advance(Ready)                                    // "bunları işledim" onayı
 	Status() Status                                   // gözlem: yan etkisiz
 	Compact(index uint64, data []byte) error          // yerel log kırpma (K22)
 }
 
+// ReadState liderliği onaylanmış bir ReadIndex isteğidir (K45): uygulama
+// applied ≥ Index olunca Ctx'li okumayı yanıtlayabilir.
+type ReadState struct{ Index, Ctx uint64 }
+
 // Ready dışarı çıkacak işleri taşır. Sürücü sırası: Save(HardState, Snapshot,
 // Entries) TEK çağrı, SONRA Messages gönder, Snapshot varsa durum makinesine yükle,
-// Committed uygula (hep > Snapshot.Index), Advance.
+// Committed uygula (hep > Snapshot.Index), ReadStates'i işle, Advance.
 type Ready struct {
 	HardState HardState    // term, vote, commit -> önce diske
 	Entries   []Entry      // diske yazılacak yeni girdiler
 	Messages  []pb.Message // diskten SONRA gönderilecekler
 	Committed []Entry      // KV'ye uygulanacaklar
 	Snapshot  *Snapshot
+	// ReadStates onaylı okumalar; applied < Index olanları uygulama kendisi bekletir.
+	ReadStates []ReadState
 
 	gen uint64 // dışa kapalı: hangi Ready→Advance neslinden (K4)
 }
@@ -48,7 +55,7 @@ type Ready struct {
 // IsEmpty r'de işlenecek hiçbir şey yoksa true döner.
 func (r Ready) IsEmpty() bool {
 	return pb.IsEmptyHardState(r.HardState) && len(r.Entries) == 0 &&
-		len(r.Messages) == 0 && len(r.Committed) == 0 && r.Snapshot == nil
+		len(r.Messages) == 0 && len(r.Committed) == 0 && r.Snapshot == nil && len(r.ReadStates) == 0
 }
 
 // Config düğümü kurar. HardState ve Entries diskten geri yüklenen durumdur

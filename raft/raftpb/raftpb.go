@@ -77,6 +77,7 @@ type Message struct {
 	Reject                                 bool
 	RejectHint                             uint64    // MsgAppResp reddinde: lider next için ipucu (K9)
 	Snapshot                               *Snapshot // MsgSnap: parçasız tek mesaj anlık görüntü (K24)
+	Context                                uint64    // ReadIndex turu; MsgApp/MsgSnap taşır, MsgAppResp yankılar; 0 = yok (K45)
 }
 
 // IsEmptyHardState h'nin sıfır değer olup olmadığını söyler.
