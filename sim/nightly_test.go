@@ -26,6 +26,7 @@ var nightlyConfigs = []nightlyCfg{
 	{"PersistCrash", PersistCrashConfig},
 	{"SnapChaos", SnapChaosConfig},
 	{"KVChaos", KVChaosConfig},
+	{"KVReadChaos", KVReadChaosConfig},
 }
 
 type nightlyFail struct {
@@ -146,9 +147,9 @@ func TestNightlySweepRecords(t *testing.T) {
 	}
 }
 
-// TestNightly: -nightly yoksa atlanır. -seed-from ve -seeds ile 5 config taraması;
+// TestNightly: -nightly yoksa atlanır. -seed-from ve -seeds ile 6 config taraması;
 // NIGHTLY_OUT altına fail.txt + ilk ihlalin izi yazılır; ihlal varsa test başarısız olur.
-// Config'ler: Chaos, Figure8, PersistCrash, SnapChaos, KVChaos (porcupine Unknown = hata).
+// Config'ler: Chaos, Figure8, PersistCrash, SnapChaos, KVChaos, KVReadChaos (porcupine Unknown = hata).
 func TestNightly(t *testing.T) {
 	if !*nightly {
 		t.Skip("-nightly yok")

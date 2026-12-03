@@ -64,6 +64,8 @@ type KVConfig struct {
 	RetryMs        int64 // kv_fail sonrası bekleme
 	GetPermille    int64
 	AppendPermille int64
+	// ReadIndex Get'leri log'a yazmak yerine Node.ReadIndex ile okur (K52); false → kvStream/hash aynı.
+	ReadIndex bool
 }
 
 // Config simülasyon yapılandırması.
@@ -214,5 +216,12 @@ func KVChaosConfig(seed uint64) Config {
 	c := SnapChaosConfig(seed)
 	c.Workload = Workload{}
 	c.KV = KVConfig{Clients: 5, Keys: 4, OpMeanMs: 20, TimeoutMs: 400, RetryMs: 50, GetPermille: 300, AppendPermille: 300}
+	return c
+}
+
+// KVReadChaosConfig KVChaosConfig + ReadIndex okumaları (K52).
+func KVReadChaosConfig(seed uint64) Config {
+	c := KVChaosConfig(seed)
+	c.KV.ReadIndex = true
 	return c
 }

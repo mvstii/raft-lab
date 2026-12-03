@@ -35,8 +35,21 @@ type HuntResult struct {
 
 // Hunt bayrağı her config için tohum 1..maxSeeds sırayla koşar; ilk *InvariantError'da durur.
 // Panic ve invariant-dışı hata Err'e yazılır. safetyOnly: yalnız güvenlik invariant'ları açık.
+// ReadIndex gerektiren bayrak (read-no-quorum) KVReadHuntConfigs'te avlanır (K52).
 func Hunt(bug raft.Bugs, maxSeeds int, safetyOnly bool) HuntResult {
-	return hunt(HuntConfigs, func(c *Config) { c.Bugs = uint64(bug) }, maxSeeds, safetyOnly)
+	cfgs := HuntConfigs
+	if bug.Has(raft.BugReadNoQuorum) {
+		cfgs = KVReadHuntConfigs
+	}
+	return hunt(cfgs, func(c *Config) { c.Bugs = uint64(bug) }, maxSeeds, safetyOnly)
+}
+
+// KVReadHuntConfigs ReadIndex çağıran yapılandırmalar: ReadIndex bayrakları yalnız burada etkilidir.
+var KVReadHuntConfigs = []struct {
+	Name string
+	Make func(uint64) Config
+}{
+	{"KVReadChaos", KVReadChaosConfig},
 }
 
 // KVHuntConfigs KV bayraklarının avlandığı yapılandırmalar (K42).
@@ -76,7 +89,7 @@ func HuntBugByName(name string) (HuntBugDef, bool) {
 	return HuntBugDef{}, false
 }
 
-// HuntBug birleşik tablo satırını avlar: raft bayrakları HuntConfigs'te, KV bayrakları KVHuntConfigs'te.
+// HuntBug birleşik tablo satırını avlar: raft bayrakları Hunt'ta, KV bayrakları KVHuntConfigs'te.
 func HuntBug(b HuntBugDef, maxSeeds int, safetyOnly bool) HuntResult {
 	if b.KV != 0 {
 		return hunt(KVHuntConfigs, func(c *Config) { c.KVBugs = b.KV }, maxSeeds, safetyOnly)

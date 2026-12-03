@@ -36,6 +36,17 @@ type waiter struct {
 	att         uint64
 }
 
+// readWaiter bir düğümde ReadIndex onayı/apply bekleyen Get'tir (K52): ctx deneme kimliği,
+// term isteğin yapıldığı terim; confirmed → ReadState geldi, index geçerli.
+type readWaiter struct {
+	ctx, term   uint64
+	client, seq uint64
+	att         uint64
+	key         string
+	index       uint64
+	confirmed   bool
+}
+
 // kvReply planlı yanıt teslimi (evKVRet): apply eden düğümden istemciye.
 type kvReply struct {
 	client, seq uint64
@@ -153,16 +164,84 @@ func (s *Sim) kvAttempt(c *kvClient) error {
 		s.push(event{at: at, kind: evKVRet, rep: &kvReply{client: c.id, seq: c.seq, node: id, val: val}})
 		return nil
 	}
+	if s.cfg.KV.ReadIndex && c.op == kv.OpGet {
+		return s.kvRead(c, id)
+	}
 	idx, term, ok := s.nodes[id-1].Propose(c.cmd)
 	if !ok {
-		s.emit(Event{Node: id, Kind: KindKVFail, Note: c.note(len(c.val)) + " reject"})
-		c.hint = 0
-		s.push(event{at: s.now + s.cfg.KV.RetryMs, kind: evKVRetry, node: c.id, gen: c.att})
+		s.kvReject(c, id)
 		return nil
 	}
 	m := &s.sm[id-1]
 	m.addWaiter(waiter{idx: idx, term: term, client: c.id, seq: c.seq, att: c.att})
 	return s.drain(id) // waiter drain'den ÖNCE kayıtlı olmalı (tek düğümlü küme aynı drain'de uygular)
+}
+
+// kvReject düğümün kabul etmediği deneme: RetryMs sonra yeniden dene.
+func (s *Sim) kvReject(c *kvClient, id uint64) {
+	s.emit(Event{Node: id, Kind: KindKVFail, Note: c.note(len(c.val)) + " reject"})
+	c.hint = 0
+	s.push(event{at: s.now + s.cfg.KV.RetryMs, kind: evKVRetry, node: c.id, gen: c.att})
+}
+
+// kvRead Get'i log'a yazmadan ReadIndex ile ister (K52); Ctx = client<<32 | att (denemeye özgü).
+func (s *Sim) kvRead(c *kvClient, id uint64) error {
+	n := s.nodes[id-1]
+	ctx := c.id<<32 | c.att
+	if !n.ReadIndex(ctx) {
+		s.kvReject(c, id)
+		return nil
+	}
+	m := &s.sm[id-1]
+	m.reads = append(m.reads, readWaiter{ctx: ctx, term: n.Status().Term, client: c.id, seq: c.seq, att: c.att, key: c.key})
+	return s.drain(id) // waiter drain'den ÖNCE kayıtlı olmalı (tek düğümlü küme aynı drain'de onaylar)
+}
+
+// kvReadStates onaylanan okumaları işaretler ve applied >= Index olanları kayıt sırasıyla
+// yanıtlar (K46/K52). Yanıt değeri yanıt anındaki yerel durumdandır; kalanlar bekler.
+func (s *Sim) kvReadStates(id uint64, states []raft.ReadState) {
+	m := &s.sm[id-1]
+	for _, rs := range states {
+		for i := range m.reads {
+			if m.reads[i].ctx == rs.Ctx {
+				m.reads[i].index, m.reads[i].confirmed = rs.Index, true
+				break
+			}
+		}
+	}
+	keep := m.reads[:0]
+	for _, r := range m.reads {
+		if !r.confirmed || m.index < r.index {
+			keep = append(keep, r)
+			continue
+		}
+		k := s.cfg.Net
+		at := s.now + s.randRange(s.kvRng, k.MinDelayMs, k.MaxDelayMs)
+		val := slices.Clone(m.store.Peek([]byte(r.key)))
+		s.push(event{at: at, kind: evKVRet, rep: &kvReply{client: r.client, seq: r.seq, node: id, index: r.index, val: val}})
+		s.kvReads++
+	}
+	m.reads = keep
+}
+
+// kvDropReads term/rol değişiminde artık onaylanamayacak okumaları düşürür (K47/K52);
+// güncel denemesi düşen istemci RetryMs sonra yeniden dener.
+func (s *Sim) kvDropReads(id uint64, st raft.Status) {
+	m := &s.sm[id-1]
+	keep := m.reads[:0]
+	for _, r := range m.reads {
+		if st.State == raft.StateLeader && st.Term == r.term {
+			keep = append(keep, r)
+			continue
+		}
+		c := &s.kvc[r.client-1]
+		if c.pending && c.seq == r.seq && c.att == r.att {
+			s.emit(Event{Node: id, Kind: KindKVFail, Term: st.Term, Note: c.note(len(c.val)) + " leaderchange"})
+			c.hint, c.rr = 0, id
+			s.push(event{at: s.now + s.cfg.KV.RetryMs, kind: evKVRetry, node: c.id, gen: c.att})
+		}
+	}
+	m.reads = keep
 }
 
 // kvTimeout: deneme hâlâ güncelse AYNI seq ile sıradaki düğüme geç.
