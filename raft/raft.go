@@ -23,9 +23,29 @@ type node struct {
 	state                             StateType
 	lead                              uint64
 	rand                              Rand
-	bugs                              Bugs     // K30
-	votes                             []int8   // peer indeksli: 0 yok, 1 kabul, -1 red
-	next, match                       []uint64 // lider: peer indeksli ilerleme (K8)
+	bugs                              Bugs          // K30
+	votes                             []int8        // peer indeksli: 0 yok, 1 kabul, -1 red
+	next, match                       []uint64      // lider: peer indeksli ilerleme (K8)
+	readStates                        []ReadState   // onaylı, Advance'e kadar Ready'de kalır (K45)
+	readSeq                           uint64        // ReadIndex turu: düğüm ömrü boyunca monoton, kalıcı değil (K46)
+	ackSeq                            []uint64      // lider: peer indeksli, yankılanan en büyük tur
+	reads                             []pendingRead // lider: onay bekleyenler (FIFO, seq artan)
+	eager                             bool          // Config.EagerAppend (K54)
+	inflight                          []uint64      // lider: peer indeksli, onayı beklenen son girdili iletinin ucu; 0 = boş
+}
+
+// ReadIndex (§6.4) o anki commit'i okuma indeksi olarak kaydeder ve yeni bir kalp
+// atışı turu başlatır. Lider değilse veya kendi teriminde commit yoksa false (V6).
+// Onay Ready.ReadStates ile gelir; liderlik kaybında bekleyen istek sessizce düşer.
+func (n *node) ReadIndex(ctx uint64) bool {
+	if n.state != StateLeader || n.term(n.hs.Commit) != n.hs.Term {
+		return false
+	}
+	n.readSeq++
+	n.reads = append(n.reads, pendingRead{ReadState{Index: n.hs.Commit, Ctx: ctx}, n.readSeq})
+	n.bcastAppend()
+	n.releaseReads() // tek düğüm: çoğunluk kendisi
+	return true
 }
 
 func (n *node) Step(m pb.Message) error {
@@ -95,6 +115,9 @@ func (n *node) Ready() Ready {
 		r.Messages = append([]pb.Message(nil), n.msgs...)
 	}
 	r.Committed = cloneEntries(n.log[max(n.applied, n.snap.Index)-n.snap.Index : n.hs.Commit-n.snap.Index])
+	if len(n.readStates) > 0 {
+		r.ReadStates = append([]ReadState(nil), n.readStates...)
+	}
 	return r
 }
 
@@ -102,7 +125,7 @@ func (n *node) Ready() Ready {
 // Eski/çift/fazla Ready panic eder. Girdiler yalnız hâlâ aynı (index, term) ise
 // stabled'a sayılır (arada kesilip değiştirilmişse değil, K10).
 func (n *node) Advance(r Ready) {
-	if r.gen != n.advGen || len(r.Messages) > len(n.msgs) ||
+	if r.gen != n.advGen || len(r.Messages) > len(n.msgs) || len(r.ReadStates) > len(n.readStates) ||
 		uint64(len(r.Committed)) > n.hs.Commit-n.applied {
 		panic("raft: Advance with stale Ready")
 	}
@@ -115,6 +138,7 @@ func (n *node) Advance(r Ready) {
 		n.prevHS = r.HardState
 	}
 	n.msgs = n.msgs[len(r.Messages):]
+	n.readStates = n.readStates[len(r.ReadStates):]
 	for _, e := range r.Entries {
 		if e.Index != n.stabled+1 || n.term(e.Index) != e.Term {
 			if e.Index <= n.stabled {

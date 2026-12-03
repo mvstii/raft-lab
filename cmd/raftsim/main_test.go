@@ -232,10 +232,10 @@ func TestHuntAllRowsInFixedOrder(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, e.String())
 	}
 	lines := bytes.Split(bytes.TrimSpace(out.Bytes()), []byte("\n"))
-	if len(lines) != 2+5+2 {
+	if len(lines) != 2+6+2 {
 		t.Fatalf("satır sayısı %d:\n%s", len(lines), out.String())
 	}
-	for _, name := range []string{"kv-no-dedup", "kv-local-read"} {
+	for _, name := range []string{"read-no-quorum", "kv-no-dedup", "kv-local-read"} {
 		if !bytes.Contains(out.Bytes(), []byte("| "+name+" | ")) {
 			t.Fatalf("%s satırı yok:\n%s", name, out.String())
 		}

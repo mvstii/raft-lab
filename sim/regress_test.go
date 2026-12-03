@@ -59,6 +59,22 @@ var kvBugSeeds = []struct {
 	{kv.BugLocalRead, 1, "Linearizability", true},
 }
 
+// ReadIndex bayrağı (K52): hunt'ın KVReadChaos'ta bulduğu ilk tohum; aynı tohum bayraksız temiz.
+func TestReadBugSeedRegress(t *testing.T) {
+	for _, safetyOnly := range []bool{false, true} {
+		cfg := KVReadChaosConfig(5)
+		cfg.Bugs, cfg.SafetyOnly = uint64(raft.BugReadNoQuorum), safetyOnly
+		_, err := Run(cfg, nil)
+		var ie *InvariantError
+		if !errors.As(err, &ie) || ie.Name != "Linearizability" {
+			t.Fatalf("read-no-quorum seed 5 safetyOnly=%v: err=%v, want Linearizability", safetyOnly, err)
+		}
+	}
+	if _, err := Run(KVReadChaosConfig(5), nil); err != nil {
+		t.Fatalf("bayraksız seed 5: %v", err)
+	}
+}
+
 func TestKVBugSeedsRegress(t *testing.T) {
 	for _, c := range kvBugSeeds {
 		cfg := KVChaosConfig(c.seed)

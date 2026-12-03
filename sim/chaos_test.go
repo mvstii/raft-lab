@@ -252,13 +252,30 @@ func TestFigure8ChaosSeeds(t *testing.T) { runLogSafety(t, "figure8", Figure8Con
 
 // TestKVChaosSeeds (K37-K39): 1..-seeds tohum KVChaosConfig; ihlalde tohum+invariant raporlanır.
 // Sayaçlar: Dup/Stale uygulama, zaman aşımı, belirsiz (dönmemiş) işlem, porcupine ms p99.
-func TestKVChaosSeeds(t *testing.T) {
+func TestKVChaosSeeds(t *testing.T) { runKVSeeds(t, "KVChaos", KVChaosConfig) }
+
+// TestKVReadChaosSeeds (K52): aynı tarama ReadIndex okumalarıyla.
+func TestKVReadChaosSeeds(t *testing.T) {
+	if reads := runKVSeeds(t, "KVReadChaos", KVReadChaosConfig); reads == 0 {
+		t.Fatal("KVReadChaos: ReadIndex ile hiç okuma yok")
+	}
+}
+
+// TestEagerChaosSeeds (K54): aynı tarama anında çoğaltmayla.
+func TestEagerChaosSeeds(t *testing.T) {
+	if reads := runKVSeeds(t, "EagerChaos", EagerChaosConfig); reads == 0 {
+		t.Fatal("EagerChaos: ReadIndex ile hiç okuma yok")
+	}
+}
+
+// runKVSeeds KV config taraması; ReadIndex ile yanıtlanan okuma sayısını döner.
+func runKVSeeds(t *testing.T, name string, mk func(uint64) Config) (reads int) {
 	t.Parallel()
 	var dups, stales, timeouts, open, ops int
 	var lin []int64
 	for seed := uint64(1); seed <= uint64(*seeds); seed++ {
 		var buf bytes.Buffer
-		s, err := New(KVChaosConfig(seed), &buf)
+		s, err := New(mk(seed), &buf)
 		if err == nil {
 			err = s.RunUntil(s.cfg.DurationMs)
 		}
@@ -272,14 +289,15 @@ func TestKVChaosSeeds(t *testing.T) {
 			_, _ = s.Close()
 			var ie *InvariantError
 			if errors.As(err, &ie) {
-				t.Fatalf("KVChaos seed %d: invariant %s: %v", seed, ie.Name, err)
+				t.Fatalf("%s seed %d: invariant %s: %v", name, seed, ie.Name, err)
 			}
-			t.Fatalf("KVChaos seed %d: %v", seed, err)
+			t.Fatalf("%s seed %d: %v", name, seed, err)
 		}
 		if _, err := s.Close(); err != nil {
-			t.Fatalf("KVChaos seed %d: close: %v", seed, err)
+			t.Fatalf("%s seed %d: close: %v", name, seed, err)
 		}
 		lin = append(lin, linMs)
+		reads += s.kvReads
 		dups += s.kvDup
 		stales += s.kvStale
 		timeouts += bytes.Count(buf.Bytes(), []byte(`"kv_timeout"`))
@@ -291,11 +309,12 @@ func TestKVChaosSeeds(t *testing.T) {
 		}
 	}
 	sort.Slice(lin, func(i, j int) bool { return lin[i] < lin[j] })
-	t.Logf("kvchaos seeds=%d ops=%d open=%d dup=%d stale=%d timeout=%d porcupine ms p50=%d p99=%d max=%d",
-		*seeds, ops, open, dups, stales, timeouts, percentile(lin, 50), percentile(lin, 99), lin[len(lin)-1])
+	t.Logf("%s seeds=%d ops=%d open=%d dup=%d stale=%d timeout=%d readindex=%d porcupine ms p50=%d p99=%d max=%d",
+		name, *seeds, ops, open, dups, stales, timeouts, reads, percentile(lin, 50), percentile(lin, 99), lin[len(lin)-1])
 	if ops == 0 {
-		t.Fatal("kvchaos: hiç işlem yok")
+		t.Fatalf("%s: hiç işlem yok", name)
 	}
+	return reads
 }
 
 // Hatalar durup bölünmeler iyileşince yeni öneri, sınırlı sürede tüm canlı düğümlerde uygulanır.

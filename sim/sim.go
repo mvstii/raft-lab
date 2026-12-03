@@ -70,6 +70,7 @@ type Sim struct {
 	kvClock  uint64     // call/ret olay sayacı
 	kvDup    int        // sayaç (yalnız rapor; RNG/hash'e girmez): Dup uygulamalar
 	kvStale  int        // sayaç: Stale uygulamalar
+	kvReads  int        // sayaç: ReadIndex ile yanıtlanan okumalar
 	armed    []armState // K16: silahlı (ara-drain çökecek) düğümler
 	propN    uint64     // öneri deneme sayacı (Data = p<propN>)
 	part     []bool     // aktif bölünmede azınlık tarafı (indeks id-1); nil → yok
@@ -232,6 +233,7 @@ func (s *Sim) newIncarnation(id uint64) (raft.Node, error) {
 		Snapshot:      snap,
 		Entries:       d.entries,
 		Bugs:          raft.Bugs(s.cfg.Bugs),
+		EagerAppend:   s.cfg.EagerAppend,
 		Rand:          rand.New(rand.NewPCG(s.cfg.Seed, raftStream+id<<32+s.gen[id-1])),
 	})
 }
@@ -265,6 +267,7 @@ func (s *Sim) killNote(id uint64, note string) {
 	s.gen[id-1]++
 	s.armed[id-1] = armState{}
 	s.sm[id-1].waiters = nil // K37: bekleyen istekler silinir (yanıt yok → istemci zaman aşımı)
+	s.sm[id-1].reads = nil   // K52: bekleyen okumalar da
 	s.emit(Event{Node: id, Kind: KindKill, Note: note})
 }
 
@@ -509,6 +512,9 @@ func (s *Sim) drain(id uint64) error {
 				}
 			}
 		}
+		if s.kvOn() {
+			s.kvReadStates(id, r.ReadStates) // kurulum/uygulamadan SONRA: applied güncel (K52)
+		}
 		n.Advance(r)
 		if err := s.maybeCompact(id, n); err != nil {
 			return err
@@ -580,6 +586,7 @@ func (s *Sim) observe(id uint64) error {
 	s.last[id-1] = st
 	s.emit(Event{Node: id, Kind: KindState, Term: st.Term, Vote: st.Vote,
 		Note: "role=" + st.State.String() + " lead=" + strconv.FormatUint(st.Lead, 10)})
+	s.kvDropReads(id, st)
 	if st.State == raft.StateLeader && s.leaderMs < 0 {
 		s.leaderMs = s.now
 	}

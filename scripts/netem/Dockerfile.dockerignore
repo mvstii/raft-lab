@@ -1,0 +1,13 @@
+# Beyaz liste: izlenmeyen/yerel dizinler imaja girmez.
+*
+!go.mod
+!go.sum
+!cmd
+!kv
+!raft
+!server
+!sim
+!storage
+!transport
+!viewer
+!scripts/netem/inner.sh

@@ -30,6 +30,7 @@ func (n *node) becomeFollower(term, lead uint64) {
 	}
 	n.state = StateFollower
 	n.lead = lead
+	n.reads = nil // onaylanmamış okumalar düşer; yayınlanmış readStates geçerli (K46)
 	n.resetElectionTimer()
 }
 
@@ -56,6 +57,7 @@ func (n *node) becomeCandidate() {
 	n.hs.Term++
 	n.hs.Vote = n.id
 	n.lead = 0
+	n.reads = nil
 	n.resetElectionTimer()
 }
 
@@ -116,6 +118,7 @@ func (n *node) tickHeartbeat() {
 	n.heartbeatElapsed++
 	if n.heartbeatElapsed >= n.heartbeatTick {
 		n.heartbeatElapsed = 0
+		clear(n.inflight) // kayıp ileti/yanıt burada toparlanır (K54)
 		n.bcastAppend()
 	}
 }

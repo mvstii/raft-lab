@@ -27,8 +27,8 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 | H3 | Log çoğaltma (3B), Şekil 8 testi | v0.2-kayit | ✅ PR #4, etiket v0.2-kayit |
 | H4 | Kalıcılık (3C, bbolt) + iz görüntüleyici | — | ✅ PR #6 (README/görüntüleyici tasarımı açık) |
 | H5 | Snapshot (3D), 5 bug bayrağı, gecelik 10k | — | ✅ PR #7 birleşti (README Hafta 5 metni açık) |
-| H6 | KV + porcupine (MVP sonu) | — | 🟡 kod adım 0-15 PR #10'da; gerçek CI gecelik koşusu (10k × 5 config) ve README açık |
-| H7 | gRPC, synctest, WSL2 netem, ReadIndex | — | ☐ |
+| H6 | KV + porcupine (MVP sonu) | — | ✅ PR #10 birleşti, gecelik 10k × 5 config yeşil (README Hafta 6 açık) |
+| H7 | gRPC, synctest, netem, ReadIndex | — | 🟡 PR #11 (taslak), adım 0-11 + inceleme tamam; netem failover p99 hedefi tutmadı; Pre-Vote yapılmadı (README Hafta 7 açık) |
 | H8 | README, video, blog | v1.0 | ☐ |
 
 ## Kararlar
@@ -39,7 +39,10 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 | İz formatı | 3. hf (1. haftaya çekildi) | JSONL | **JSONL** (H1 uygulandı, 2026-11-30) |
 | Proje adı | 4. hafta | raft-lab | — |
 | Ağ katmanı | 5. hafta | gRPC | H6'da yalnız `transport.Transport` arayüzü (K43); gerçek gRPC H7 |
-| Uzatma sırası | 7. hafta | ReadIndex → Pre-Vote | — |
+| Uzatma sırası | 7. hafta | ReadIndex → Pre-Vote | **ReadIndex → Pre-Vote (vakit kalırsa)** (2026-12-03) |
+| Gerçek ağ (H7, A1-A5) | 2026-12-03 | SPEC H7 | Wire elle `protowire` + özel gRPC codec (protoc yok); grpc v1.85.0 + protobuf v1.36.12 onaylı; netem Docker (NET_ADMIN); `raftd -read` varsayılanı `log` |
+| ReadIndex + ağ (H7, K44-K53) | 2026-12-03 | SPEC H7 | K44 elle protowire; K45-K46 çekirdekte I/O'suz ReadIndex; K47 tek goroutine sürücü; K48-K49 eş kuyruğu + boyut/loopback sınırları; K50 synctest yalnız sürücü; K51 raftbench; K52 sim ReadIndex + `read-no-quorum`; K53 Pre-Vote yapılmadı → H8 backlog; netem Docker'da (ayrıntı SPEC H7) |
+| Anında çoğaltma (H7, K54) | 2026-12-03 | SPEC H7 bulguları (adım 7) | **Onaylandı:** `raft.Config.EagerAppend` (varsayılan kapalı, altın hash'ler aynı); Propose ve başarı ackı kalp atışını beklemeden MsgApp yollar, eş başına en çok bir uçuşta; `raftd` açar |
 | Efor modu (Aegis) | 2026-11-30 | — | `auto` |
 | Düğüm sözleşmesi (H2) | 2026-12-01 | — | `Status() Status` ve zorunlu `Config.Rand` eklendi (K1/K3); testler önce yazıldı |
 | Kodlama modeli | 2026-11-30 | — | Kod üretimi `@implementer-sonnet` ile; ana model planlar/denetler |
@@ -67,3 +70,4 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 - 2026-12-02 (2): H5 adım 1-14 `feat/hafta5-snapshot`'ta. SnapChaos 1000 tohum: 0 ihlal, commit p50/p99 22/253 ms, ~14606 InstallSnapshot; hunt tablosu SPEC "H5 bulguları"nda (`commit-old-term` "—": eşdeğer mutant, H6+ backlog). Açık: PR, gerçek CI `workflow_dispatch` yeşil + kırmızı koşu, README Hafta 3/4/5 metinleri (kullanıcıda), görüntüleyici denemesi.
 - 2026-12-02 (3): H5 birleşti (PR #7, merge 8c4704f; reviewer-guard düzeltmeleri cf8ad2a: snapshot boyut/biçim sınırı tüm yolda). Gecelik CI doğrulandı: yeşil koşu 4×2500 tohum 0 ihlal (~2 dk) + hunt 10000 yeşil; kırmızı koşu (geçici bayraklı dal) artifact (`fail.txt` + iz) ve issue yolunu çalıştırdı, dal/issue temizlendi. Etiket atılmadı (H5 etiketi "—"). Backlog: nightly.yml action SHA sabitleme, safetyOnly'de I12 hata sınıflaması, commit-old-term yönlendirilmiş sim senaryosu (SPEC "H5 bulguları"). Kullanıcıda: README Hafta 3/4/5 + yol haritası tablosu H5 satırı, görüntüleyici denemesi + `:root` tasarım turu, 30 sn kayıt. Sıradaki: H6 SPEC (KV + porcupine, MVP sonu) `plan_03_raft.pdf`'ten.
 - 2026-12-03: H6 adım 0-15 PR #10'da (reviewer-guard kritik yok; uyarılar SPEC "H6 bulguları" backlog'unda). KVChaos 1000 tohum: 0 ihlal, porcupine doğrusal; hunt: kv-no-dedup 298/300, kv-local-read 33/300. Açık: gerçek CI gecelik (workflow_dispatch) yeşil, README Hafta 6 (kullanıcıda). Sıradaki: H7 (gRPC `transport/grpc`, raftd ağı, ReadIndex).
+- 2026-12-03 (2): H7 `feat/hafta7-ag`, taslak PR #11. ReadIndex (çekirdek + sim: 1000 tohum temiz), gRPC transport, `server/`, `raftd`/`raftctl`/`raftbench`, K54 anında çoğaltma (EagerChaos 1000 tohum temiz). Windows: failover p50/p99 569/880 ms; yazma/sn c=1/16/64 ≈ 200/1550/4600-5100 (5-20k tahmini tutmadı). Netem 50±20 ms %2: failover p99 2346 ms (**<2 sn tutmadı**), c=64 241/sn. Konteynerde -race temiz. reviewer-guard: kritik yok, düzeltmeler d29cd6b (cmd araçları, netem betikleri, sim kvclient ve wire'ın bir kısmı incelenmedi). Açık: dal CI + gecelik `workflow_dispatch`, PR birleştirme (kullanıcı), README Hafta 7, makine bilgisi (SPEC tablosu), yerel izlenmeyen `zz_synctest/` silinecek (kullanıcı). Sıradaki: H8 (README, video, blog).

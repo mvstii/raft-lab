@@ -17,7 +17,9 @@ type cluster struct {
 	disks   []*cdisk
 	cuts    map[[2]uint64]bool
 	queue   []pb.Message
-	applied [][]Entry // düğüm başına, tüm enkarnasyonlar boyunca uygulananlar
+	applied [][]Entry     // düğüm başına, tüm enkarnasyonlar boyunca uygulananlar
+	reads   [][]ReadState // düğüm başına yayınlanan ReadState'ler
+	eager   bool          // boot Config.EagerAppend (K54)
 }
 
 type cdisk struct {
@@ -29,6 +31,10 @@ func (d *cdisk) save(r Ready) {
 	if !pb.IsEmptyHardState(r.HardState) {
 		d.hs = r.HardState
 	}
+	// Snapshot kurulan geride kalmış düğümde eksik indekslere yer tutucu (yeniden başlatma desteklenmez).
+	if s := r.Snapshot; s != nil && s.Metadata.Index > uint64(len(d.entries)) {
+		d.entries = append(d.entries, make([]Entry, s.Metadata.Index-uint64(len(d.entries)))...)
+	}
 	for _, e := range r.Entries {
 		d.entries = append(d.entries[:e.Index-1], e)
 	}
@@ -36,7 +42,7 @@ func (d *cdisk) save(r Ready) {
 
 func newCluster(t *testing.T, n int) *cluster {
 	c := &cluster{t: t, n: n, nodes: make([]Node, n), disks: make([]*cdisk, n),
-		cuts: map[[2]uint64]bool{}, applied: make([][]Entry, n)}
+		cuts: map[[2]uint64]bool{}, applied: make([][]Entry, n), reads: make([][]ReadState, n)}
 	for i := range c.disks {
 		c.disks[i] = &cdisk{}
 		c.boot(uint64(i + 1))
@@ -51,7 +57,7 @@ func (c *cluster) boot(id uint64) {
 	}
 	d := c.disks[id-1]
 	nd, err := NewNode(Config{ID: id, Peers: peers, ElectionTick: 10, HeartbeatTick: 1, Rand: fakeRand{},
-		HardState: d.hs, Entries: append([]Entry(nil), d.entries...)})
+		HardState: d.hs, Entries: append([]Entry(nil), d.entries...), EagerAppend: c.eager})
 	if err != nil {
 		c.t.Fatalf("boot %d: %v", id, err)
 	}
@@ -69,6 +75,7 @@ func (c *cluster) drain(id uint64) {
 		c.disks[id-1].save(r)
 		c.queue = append(c.queue, r.Messages...)
 		c.applied[id-1] = append(c.applied[id-1], r.Committed...)
+		c.reads[id-1] = append(c.reads[id-1], r.ReadStates...)
 		n.Advance(r)
 	}
 	c.t.Fatalf("node %d: Ready did not converge", id)

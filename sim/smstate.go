@@ -13,8 +13,9 @@ import (
 // snapIdx: bu enkarnasyonda bilinen en son snapshot indeksi (Compact tetikleyicisi).
 type smState struct {
 	index, hash, snapIdx uint64
-	store                *kv.Store // KV açıkken (K31); enkarnasyonla sıfırlanır
-	waiters              []waiter  // idx'e göre sıralı bekleyen istek kayıtları (K37)
+	store                *kv.Store    // KV açıkken (K31); enkarnasyonla sıfırlanır
+	waiters              []waiter     // idx'e göre sıralı bekleyen istek kayıtları (K37)
+	reads                []readWaiter // bekleyen ReadIndex okumaları, kayıt sırasıyla (K52)
 }
 
 // addWaiter w'yi idx'e göre sıralı ekler; eşit idx'te sonra gelen sonraya (kararlı).

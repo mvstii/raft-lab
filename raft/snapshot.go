@@ -55,7 +55,7 @@ func (n *node) handleSnapshot(m pb.Message) {
 		n.lead = m.From
 		n.resetElectionTimer()
 	}
-	resp := pb.Message{Type: pb.MsgAppResp, From: n.id, To: m.From, Term: n.hs.Term}
+	resp := pb.Message{Type: pb.MsgAppResp, From: n.id, To: m.From, Term: n.hs.Term, Context: m.Context}
 	meta := m.Snapshot.Metadata
 	if meta.Index <= n.hs.Commit && !n.bugs.Has(BugStaleSnapshot) {
 		resp.Index = n.hs.Commit
