@@ -90,7 +90,7 @@ Sıra sabittir: önce diske yaz, sonra gönder, sonra uygula, sonra `Advance`.
 
 ## Kanıt: 10.000 tohum
 
-[Gecelik koşu 47194202396](https://github.com/mvstii/raft-lab/actions/runs/47194202396) (3 Aralık 2026, commit `61abdcc`):
+[Gecelik koşu 49796837056](https://github.com/mvstii/raft-lab/actions/runs/49796837056) (16 Aralık 2026, `main`, commit `51c22aa`):
 Chaos, Figure8, PersistCrash, SnapChaos, KVChaos, KVReadChaos ve EagerChaos yapılandırmalarının her biri 10.000 tohumla
 (4 parça × 2500) koştu; 0 invariant ihlali, KV yapılandırmalarında geçmişler doğrusal (porcupine).
 

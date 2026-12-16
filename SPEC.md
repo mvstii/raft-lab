@@ -9,12 +9,12 @@ Kaynak `plan_03_raft.pdf` 8. Hafta: "README: mimari şeması, 'nasıl tekrar ür
 - Çekirdek davranışı değişmez; altın hash'ler aynı kalır.
 
 ## Hedefler
-1. - [ ] README yeniden yazımı: durum, rozetler (ci, nightly), hızlı başlangıç (sim + 5 düğümlü küme), tekrar üretme, mimari şeması, klasörler, kanıt tabloları (hunt, ölçüm), sınırlar, yol haritası.
-2. - [ ] `THIRD_PARTY.md`: bbolt "planlandı" → "kullanılıyor" (lisans doğrulaması).
-3. - [ ] 10.000 tohum iddiası: güncel main'de yeşil gecelik koşu linki README'de.
-4. - [ ] Temiz kurulum denemesi: README komutları sıfır klonda (kullanıcı veya izinle).
-5. - [ ] Blog taslağı `docs/blog.md`: 3 hata, her biri commit + tekrar komutu.
-6. - [ ] Video senaryosu `docs/video.md` (2-3 dk); kayıt ve yükleme kullanıcıda.
+1. - [x] README yeniden yazımı: durum, rozetler (ci, nightly), hızlı başlangıç (sim + 5 düğümlü küme), tekrar üretme, mimari şeması, klasörler, kanıt tabloları (hunt, ölçüm), sınırlar, yol haritası.
+2. - [x] `THIRD_PARTY.md`: bbolt "planlandı" → "kullanılıyor" (lisans doğrulaması).
+3. - [x] 10.000 tohum iddiası: güncel main'de yeşil gecelik koşu linki README'de.
+4. - [x] Temiz kurulum denemesi: README komutları sıfır klonda (kullanıcı veya izinle). 2026-12-17: aynı Windows makinede sıfır klonda raftsim, test, hunt, küme, raftbench tamam; `-race` ve netem denenmedi; yazma c=64 3408/sn (README 4566-5082).
+5. - [x] Blog taslağı `docs/blog.md`: 3 hata, her biri commit + tekrar komutu.
+6. - [x] Video senaryosu `docs/video.md` (2-3 dk); kayıt ve yükleme kullanıcıda.
 7. - [ ] PR → CI yeşil → main → `v1.0` etiketi (onayla); PROJE.md durum ve devir notu.
 
 ## Kullanıcıda
