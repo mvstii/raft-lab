@@ -4,7 +4,7 @@ Kendi kodumuz MIT (`LICENSE`). Eklenen her bağımlılık buraya yazılır; lisa
 
 | Paket | Sürüm | Lisans | Kullanım | Durum |
 |---|---|---|---|---|
-| go.etcd.io/bbolt | v1.5.0 | MIT | Kalıcı log/durum (3C) | planlandı |
+| go.etcd.io/bbolt | v1.5.0 | MIT | Kalıcı log/durum (3C) | kullanılıyor |
 | github.com/anishathalye/porcupine | v1.3.1 | MIT | Doğrusallık denetimi (`kv/kvmodel`; lisans doğrulandı 2026-12-02) | kullanılıyor |
 | google.golang.org/grpc | v1.85.0 | Apache-2.0 | Gerçek ağ taşıyıcısı (H7; lisans modül `LICENSE` dosyasından doğrulandı 2026-12-03) | kullanılıyor |
 | google.golang.org/protobuf | v1.36.12 | BSD-3-Clause | `protowire` ile elle wire kodlama (K44; lisans modül `LICENSE` dosyasından doğrulandı 2026-12-03) | kullanılıyor |

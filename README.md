@@ -5,9 +5,10 @@ Sıfırdan Raft + tohumlu hata simülatörü + iz görüntüleyici (Go).
 Sunucuları öldür, ağı kopar; veri yine de kaybolmasın. Hedef bunu 10.000 tohumla kanıtlamak.
 
 [![ci](https://github.com/mvstii/raft-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/mvstii/raft-lab/actions/workflows/ci.yml)
+[![nightly](https://github.com/mvstii/raft-lab/actions/workflows/nightly.yml/badge.svg)](https://github.com/mvstii/raft-lab/actions/workflows/nightly.yml)
 
-> **Durum:** 1. hafta (iskelet + simülatör). Seçim, çoğaltma ve KV henüz yok.
-> Hedef rozet: **10.000 tohum · 0 invariant ihlali · porcupine: doğrusal** (6. hafta).
+Lider seçimi, log çoğaltma, kalıcılık (bbolt), snapshot, doğrusallığı denetlenen KV, ReadIndex ve gRPC üzerinde
+gerçek küme. Öğrenme projesidir; üretimde kullanılmaz (TLS ve kimlik doğrulama yok, üyelik değişimi yok).
 
 ## Neden
 
@@ -17,43 +18,119 @@ mesaj geciktirir, ağı böler. Aynı tohum aynı kaosu üretir, yani her hata t
 
 ## Hızlı başlangıç
 
+Go sürümü `go.mod` dosyasındadır (1.27).
+
+### Simülatör
+
 ```sh
-go run ./cmd/raftsim -seed 1                       # seed=1 nodes=3 sim=10s events=14 hash=b65a38
-go run ./cmd/raftsim -seed 1 -trace out.jsonl      # JSONL izi yaz
-go run ./cmd/raftsim -seed 7 -nodes 5 -duration 30s
+go run ./cmd/raftsim -seed 1                       # seed=1 nodes=3 sim=10s events=9172 hash=89f89b leader_ms=136
+go run ./cmd/raftsim -seed 1 -kv                   # KV istemcileri + doğrusallık denetimi
+go run ./cmd/raftsim -seed 7 -nodes 5 -duration 30s -faults all -trace out.jsonl
 ```
 
-Aynı tohum her makinede aynı iz hash'ini verir; bu, Windows ve Linux CI'da `TestGoldenHashSeed1` ile denetlenir.
+İzi görmek için `viewer/index.html` dosyasını tarayıcıda aç ve `out.jsonl` dosyasını üstüne bırak.
+
+### Gerçek küme (5 süreç, localhost)
+
+Her düğümü ayrı bir terminalde başlat; `N` 1'den 5'e:
+
+```sh
+go run ./cmd/raftd -id N -data data/N -peers 1=127.0.0.1:7001,2=127.0.0.1:7002,3=127.0.0.1:7003,4=127.0.0.1:7004,5=127.0.0.1:7005
+```
+
+```sh
+go run ./cmd/raftctl put anahtar değer
+go run ./cmd/raftctl get anahtar
+go run ./cmd/raftctl status        # lideri bul, sürecini Ctrl+C ile kapat, tekrar get
+```
 
 ## Nasıl tekrar üretilir
 
 ```sh
-go test ./...                       # birim testler + import denetimi
-go test ./raft ./sim -seeds=200     # 200 tohumda determinizm
-go test -race ./...                 # yarış denetimi (Linux/WSL2)
+go test ./...                                  # birim testler + import denetimi
+go test ./sim -seeds=200                       # 200 tohumda determinizm ve invariant'lar
+go test -race ./...                            # yarış denetimi (cgo gerekir; Linux/WSL2)
+go test ./sim -run 'TestNightly$' -nightly -seed-from=1 -seeds=2500 -timeout 150m   # gecelik taramanın bir parçası
+go run ./cmd/raftsim -hunt 2000 -bug all       # aşağıdaki hata avı tablosu
+go run ./cmd/raftbench failover -n 20          # failover ölçümü
+go run ./cmd/raftbench write -c 1,16,64        # yazma hızı
+bash scripts/netem/run.sh build && bash scripts/netem/run.sh netem                  # Docker; 50±20 ms, %2 kayıp
 ```
 
+Aynı tohum her makinede aynı iz hash'ini verir; bu, Windows ve Linux CI'da altın hash testleriyle denetlenir.
 Bir hata bulunduğunda tohumu `sim/regress_test.go`'ya eklenir ve asla silinmez.
 
 ## Mimari
 
-```
-İstemci ─▶ Raft çekirdeği ─▶ Ready ─▶ Simülatör / ağ ─▶ Uygula + denetle
-           (Step, Tick;       (HardState, Entries,   (tohumla geciktir,   (KV, invariant'lar,
-            yan etki yok)      Messages, Committed)   düşür, teslim et)    porcupine)
+```mermaid
+flowchart LR
+    C["İstemci<br/>raftctl / sim istemcisi"] --> D["Sürücü<br/>server/ veya sim/"]
+    D -- "Step, Tick" --> R["Raft çekirdeği<br/>raft/ (I/O yok)"]
+    R -- Ready --> D
+    D -- "1. HardState + girdiler" --> S[("storage/<br/>bbolt veya bellek")]
+    D -- "2. mesajlar" --> N["gRPC veya<br/>tohumlu ağ"]
+    D -- "3. commit edilenler" --> K["kv/ durum makinesi"]
 ```
 
 Kilit karar: çekirdek (`raft/`) saat okumaz, ağa yazmaz, goroutine açmaz. `time`, `net`, `os`, `sync`,
-`math/rand`, cgo ve `fmt.Print*` bir test tarafından yasaklanır. Gerçek ağ (gRPC) sonradan aynı çekirdeğin
-etrafına giydirilen bir kabuktur.
+`math/rand`, cgo ve `fmt.Print*` bir test tarafından yasaklanır. Simülatör ve gerçek sunucu aynı çekirdeği sürer.
+Sıra sabittir: önce diske yaz, sonra gönder, sonra uygula, sonra `Advance`.
 
 | Klasör | İçerik |
 |---|---|
-| `raft/` | I/O'suz çekirdek: `Node` arayüzü, `Ready`/`Advance` |
+| `raft/` | I/O'suz çekirdek: seçim, çoğaltma, snapshot, ReadIndex |
 | `raft/raftpb/` | Mesaj tipleri (saf Go) |
-| `sim/` | Tohumlu PCG, sahte saat, olay kuyruğu, hata menüsü, JSONL iz |
-| `cmd/raftsim/` | Simülatör CLI |
-| `kv/`, `transport/grpc/`, `cmd/raftd/`, `viewer/` | Sonraki haftalar |
+| `kv/` | Put/Get/Append durum makinesi, yinelenen istek tespiti, porcupine modeli |
+| `storage/` | `Store` arayüzü, bellek ve bbolt gerçeklemeleri |
+| `sim/` | Tohumlu PCG, sahte saat, hata menüsü, invariant'lar, JSONL iz |
+| `server/` | Gerçek zamanlı sürücü döngüsü |
+| `transport/` | Taşıyıcı arayüzü, gRPC ve elle yazılmış protobuf wire |
+| `cmd/` | `raftsim`, `raftd`, `raftctl`, `raftbench` |
+| `viewer/` | Tek dosyalık iz görüntüleyici |
+
+## Kanıt: 10.000 tohum
+
+[Gecelik koşu 49796837056](https://github.com/mvstii/raft-lab/actions/runs/49796837056) (16 Aralık 2026, `main`, commit `51c22aa`):
+Chaos, Figure8, PersistCrash, SnapChaos, KVChaos, KVReadChaos ve EagerChaos yapılandırmalarının her biri 10.000 tohumla
+(4 parça × 2500) koştu; 0 invariant ihlali, KV yapılandırmalarında geçmişler doğrusal (porcupine).
+
+## Denetim işe yarıyor mu: hata avı
+
+Simülatörün gerçekten hata yakaladığını görmek için koda bilerek klasik hatalar eklenebiliyor
+(`go run ./cmd/raftsim -hunt 2000 -bug all`):
+
+| bayrak | yapılandırma | ilk tohum | yakalayan |
+|---|---|---|---|
+| vote-not-persisted | SnapChaos | 1 | PersistBeforeSend |
+| vote-no-uptodate | SnapChaos | 1 | LeaderCompleteness |
+| stale-snapshot | SnapChaos | 1 | CommitMonotonic |
+| snap-index-shift | SnapChaos | 1 | PersistBeforeSend |
+| read-no-quorum | KVReadChaos | 5 | Linearizability |
+| kv-no-dedup | KVChaos | 1 | DedupOnce |
+| kv-local-read | KVChaos | 1 | Linearizability |
+| commit-old-term | — | bulunamadı | — |
+
+`commit-old-term` rastgele hatalarla yakalanmadı: lider no-op'u ve "ack = ekleme sonu" birlikte Şekil 8 durumunu
+erişilemez kılıyor. Yalnız yönlendirilmiş çekirdek testi yakalıyor.
+
+## Ölçümler
+
+Tek makine, loopback, fsync açık; her tablo tek veya iki koşudur. Sayılar donanıma göre değişir.
+
+| failover, 20 deneme (süreç kill → yeni liderde yazma) | p50 | p99 = max |
+|---|---|---|
+| Windows | 569 ms | 880 ms |
+| Docker, netem yok | 536 ms | 742 ms |
+| Docker, netem 50±20 ms, %2 kayıp | 1252 ms | 2346 ms |
+
+| yazma/sn, 16 B | c=1 | c=16 | c=64 |
+|---|---|---|---|
+| Windows (iki koşu) | 187 / 217 | 1552 / 1591 | 5082 / 4566 |
+| Docker, netem yok | 122 | 935 | 3372 |
+| Docker, netem | 4 | 61 | 241 |
+
+Tutmayan hedefler: netem altında failover p99 < 2 sn (2,35 sn ölçüldü) ve 5-20k yazma/sn tahmini
+(yalnız c=64'te alt sınıra ulaşıyor).
 
 ## Yol haritası
 
@@ -63,10 +140,12 @@ etrafına giydirilen bir kabuktur.
 | 2 | Lider seçimi (3A) · `v0.1-secim` | ✅ |
 | 3 | Log çoğaltma (3B) · `v0.2-kayit` | ✅ |
 | 4 | Kalıcılık (3C) + iz görüntüleyici | ✅ |
-| 5 | Snapshot (3D) + bug enjeksiyonu | ☐ |
-| 6 | KV + porcupine | ☐ |
-| 7 | Gerçek ağ (gRPC) | ☐ |
+| 5 | Snapshot (3D) + bug enjeksiyonu | ✅ |
+| 6 | KV + porcupine | ✅ |
+| 7 | Gerçek ağ (gRPC) + ReadIndex | ✅ |
 | 8 | Cila ve yayın · `v1.0` | ☐ |
+
+Yapılmayanlar: Pre-Vote, lease okuması, üyelik değişimi (joint consensus), Bizans hataları.
 
 ## Bu hafta öğrendiğim
 
