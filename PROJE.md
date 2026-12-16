@@ -29,7 +29,7 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 | H5 | Snapshot (3D), 5 bug bayrağı, gecelik 10k | — | ✅ PR #7 birleşti (README Hafta 5 metni açık) |
 | H6 | KV + porcupine (MVP sonu) | — | ✅ PR #10 birleşti, gecelik 10k × 5 config yeşil (README Hafta 6 açık) |
 | H7 | gRPC, synctest, netem, ReadIndex | — | ✅ PR #11 birleşti, gecelik yeşil; netem failover p99 hedefi tutmadı; Pre-Vote yapılmadı (README Hafta 7 açık) |
-| H8 | README, video, blog | v1.0 | ☐ |
+| H8 | README, video, blog | v1.0 | ◐ PR #12 birleşti; video, blog yayını, etiket açık |
 
 ## Kararlar
 | Karar | Ne zaman | Öneri | Verilen karar |
@@ -72,3 +72,4 @@ Kaynak plan: `plan_03_raft.pdf`. Adım sayfası (işaretlenebilir): https://clau
 - 2026-12-03: H6 adım 0-15 PR #10'da (reviewer-guard kritik yok; uyarılar SPEC "H6 bulguları" backlog'unda). KVChaos 1000 tohum: 0 ihlal, porcupine doğrusal; hunt: kv-no-dedup 298/300, kv-local-read 33/300. Açık: gerçek CI gecelik (workflow_dispatch) yeşil, README Hafta 6 (kullanıcıda). Sıradaki: H7 (gRPC `transport/grpc`, raftd ağı, ReadIndex).
 - 2026-12-03 (2): H7 `feat/hafta7-ag`, taslak PR #11. ReadIndex (çekirdek + sim: 1000 tohum temiz), gRPC transport, `server/`, `raftd`/`raftctl`/`raftbench`, K54 anında çoğaltma (EagerChaos 1000 tohum temiz). Windows: failover p50/p99 569/880 ms; yazma/sn c=1/16/64 ≈ 200/1550/4600-5100 (5-20k tahmini tutmadı). Netem 50±20 ms %2: failover p99 2346 ms (**<2 sn tutmadı**), c=64 241/sn. Konteynerde -race temiz. reviewer-guard: kritik yok, düzeltmeler d29cd6b (cmd araçları, netem betikleri, sim kvclient ve wire'ın bir kısmı incelenmedi). Açık: dal CI + gecelik `workflow_dispatch`, PR birleştirme (kullanıcı), README Hafta 7, makine bilgisi (SPEC tablosu), yerel izlenmeyen `zz_synctest/` silinecek (kullanıcı). Sıradaki: H8 (README, video, blog).
 - 2026-12-03 (3): H7 birleşti (PR #11, merge 51c22aa); dalda gecelik `workflow_dispatch` yeşil (run 47194202396, sweep + hunt). Açık (kullanıcı): README Hafta 7, makine bilgisi (SPEC tablosu), `zz_synctest/` silinecek. Sıradaki: H8 SPEC (README, video, blog) `plan_03_raft.pdf`'ten.
+- 2026-12-17: H8 PR #12 (README, blog/video taslakları) birleşti. Temiz klonda (aynı Windows makine) raftsim/test/hunt/küme/raftbench tamam; `-race` ve netem denenmedi. Failover deneyi kullanıcıya anlatıldı (`-listen` 700N, `-api` 800N varsayılan). Açık (kullanıcı): blog/video taslaklarını oku, README "Bu hafta öğrendiğim", makine bilgisi, video kaydı, blog yayını, `zz_synctest/` silme. Sonra: `v1.0` etiketi (onayla).
