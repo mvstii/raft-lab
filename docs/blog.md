@@ -31,7 +31,7 @@ yanıtta siliniyordu. Araya giren kalp atışı varken eski bir ack ikinci bir g
 bozulmuyor, yalnız fazladan trafik oluşuyor; bu yüzden hiçbir güvenlik invariant'ı bağırmaz. Çözüm: işaret, girdi
 taşıyan son iletinin ucunu tutar ve yalnız onu kapsayan ack siler.
 
-- İlgili commit: `a587886`
+- Geliştirme sırasında yakalandı, hiçbir commit'e girmedi; tasarım notu K54, test `a587886` ile geldi.
 - Tekrar: `go test ./raft -run TestEagerHeartbeatDoesNotForkChain`
 
 ## Tohumlar neyi yakaladı
