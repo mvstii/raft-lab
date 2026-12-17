@@ -151,6 +151,19 @@ Yapılmayanlar: Pre-Vote, lease okuması, üyelik değişimi (joint consensus), 
 
 <!-- Her Cumartesi 3 cümle. En yeni üstte. -->
 
+### Hafta 7
+<!-- TASLAK: kendi cümlelerinle düzenle. -->
+- Simülatör ve gerçek sunucu aynı I/O'suz çekirdeği sürüyor; gRPC taşıyıcısı için protobuf kodlamasını elle yazdım (protoc yok) ve katı bir çözücüyü fuzz'ladım. `testing/synctest` gerçek soketli gRPC ile güvenilir değildi, bu yüzden yalnız sürücüde kullandım.
+- ReadIndex ile okumalar log'a yazılmadan çoğunluk onayıyla yanıtlanıyor; KVReadChaos'ta 1000 tohum 0 ihlal ve doğrusal. Çoğunluk onayını atlayan `read-no-quorum` bayrağı 5. tohumda Linearizability'ye takıldı.
+- İlk sürümde çoğaltma yalnız kalp atışıyla (50 ms) gidiyordu, yazma tavanı kabaca 1280/sn'ydi. Anında çoğaltma (`EagerAppend`, varsayılan kapalı, altın hash'ler aynı) ekledim; Windows'ta c=64 ile ~4600-5100 yazma/sn, failover p50/p99 569/880 ms.
+- Tutmayan hedefler: netem altında failover p99 2346 ms (hedef < 2 sn) ve 5-20k yazma/sn tahmini; Pre-Vote yapılmadı.
+
+### Hafta 6
+<!-- TASLAK: kendi cümlelerinle düzenle. -->
+- Raft'ın doğruluğunu istemcinin gözünden denetlemek için Put/Get/Append yapan bir KV durum makinesi ve simülatörde istemci modeli ekledim; koşu sonunda porcupine her anahtarın geçmişinin doğrusal olup olmadığına bakıyor. KVChaos'ta 1000 tohum: 0 ihlal, tüm geçmişler doğrusal.
+- Yeniden denenen isteğin iki kez uygulanmaması için istemci kimliği + sıra numarasıyla yinelenen istek tespiti var; kapatan `kv-no-dedup` bayrağı 300 tohumun 298'inde DedupOnce'a takıldı. Kaçan 2 tohumda (91, 292) hiç yinelenen uygulama oluşmamıştı, yani hata tetiklenmemişti.
+- Yerel okuma yapan `kv-local-read` bayrağı 300 tohumun yalnız 33'ünde ihlal verdi: bölünme ve istemci zamanlaması birlikte gerekiyor. Nadir hatalar rastgele avda geç çıkıyor.
+
 ### Hafta 5
 <!-- TASLAK: kendi cümlelerinle düzenle. -->
 - Log artık snapshot'tan sonra kırpılıyor; geride kalan takipçiye lider tek mesajlık InstallSnapshot yolluyor, kopya/eski snapshot'lar commit'i geri götürmüyor.
