@@ -116,6 +116,7 @@ erişilemez kılıyor. Yalnız yönlendirilmiş çekirdek testi yakalıyor.
 ## Ölçümler
 
 Tek makine, loopback, fsync açık; her tablo tek veya iki koşudur. Sayılar donanıma göre değişir.
+Ölçüm makinesi: 8 çekirdek (12 mantıksal), 16 GB RAM, NVMe SSD, Windows 11 Pro, Go 1.27.4.
 
 | failover, 20 deneme (süreç kill → yeni liderde yazma) | p50 | p99 = max |
 |---|---|---|
